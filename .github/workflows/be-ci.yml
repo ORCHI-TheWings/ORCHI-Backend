@@ -30,7 +30,7 @@ jobs:
             echo "::notice::be/gradlew not found. Skipping until the Spring Boot project is added."
           fi
       - if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -59,7 +59,7 @@ jobs:
             echo "::notice::be/gradlew not found. Skipping until the Spring Boot project is added."
           fi
       - if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
