@@ -71,7 +71,7 @@ jobs:
           chmod +x gradlew
           ./gradlew build -x spotlessCheck -x checkstyleMain -x checkstyleTest
       - if: failure() && steps.detect.outputs.exists == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: be-test-reports
           path: be/build/reports/tests
