@@ -9,8 +9,8 @@
 
 ## 처음 세팅
 
-1. `be/`: Spring Initializr로 프로젝트를 만든 뒤 [`be/build.gradle.snippet`](be/build.gradle.snippet)을 `build.gradle`에 병합합니다.
-   JDK 21을 사용합니다.
+1. `be/`: JDK 21을 설치하면 아래 Gradle 명령을 바로 실행할 수 있습니다.
+   Spring Boot를 추가할 때는 Spring Initializr의 플러그인, 의존성, 소스를 [기존 Gradle 설정](be/build.gradle)에 병합합니다.
 2. `ai/`: `python -m venv .venv` 후 `pip install -r requirements-dev.txt` (+ 프로젝트 의존성).
 3. (선택) `pip install pre-commit && pre-commit install` (ai/ 커밋 전 자동 검사)
 
