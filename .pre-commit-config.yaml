@@ -1,0 +1,11 @@
+# Optional (mainly for the AI developer): pip install pre-commit && pre-commit install
+# Java is checked by Spotless (see be/build.gradle snippet: spotlessInstallGitPrePushHook).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.3
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        files: ^ai/
+      - id: ruff-format
+        files: ^ai/

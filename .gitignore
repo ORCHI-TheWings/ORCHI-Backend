@@ -22,3 +22,55 @@
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+
+# Java / Gradle
+.gradle/
+build/
+out/
+!be/gradle/wrapper/gradle-wrapper.jar
+*.class
+*.log
+hs_err_pid*
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# Python (ai/)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets and local config - never commit
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.properties
+*.pem
+*.key
+*.p12
+*.jks
+*.tfvars
+
+# Model weights and large artifacts - keep in S3, not in Git
+*.pt
+*.pth
+*.onnx
+*.h5
+*.ckpt
+*.safetensors
+ai/models/
+ai/weights/
+
+# OS
+.DS_Store
+Thumbs.db

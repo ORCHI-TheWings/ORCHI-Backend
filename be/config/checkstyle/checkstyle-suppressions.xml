@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!DOCTYPE suppressions PUBLIC
+    "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN"
+    "https://checkstyle.org/dtds/suppressions_1_2.dtd">
+<!--
+  Team-agreed deviations from google_checks.xml (Checkstyle 13.4.1).
+  Keep this file small. Every added line should be agreed in a PR review.
+-->
+<suppressions>
+  <!-- Tests: no Javadoc requirement, descriptive method names allowed. -->
+  <suppress checks="MissingJavadoc.*|JavadocMethod|JavadocType|SummaryJavadoc|JavadocParagraph|MethodName|AbbreviationAsWordInName"
+            files="[\\/]src[\\/]test[\\/]"/>
+
+  <!--
+    OPTIONAL (decide as a team): relax the Javadoc requirement for Spring layers.
+    google_checks.xml requires Javadoc on every public/protected type and method.
+    Uncomment to exempt controller/dto/entity/repository/config packages.
+  -->
+  <!--
+  <suppress checks="MissingJavadoc.*"
+            files="[\\/]src[\\/]main[\\/]java[\\/].*[\\/](controller|dto|entity|repository|config)[\\/]"/>
+  -->
+</suppressions>

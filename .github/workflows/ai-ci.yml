@@ -1,0 +1,69 @@
+name: AI CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ai-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Required check: ruff format + ruff check + mypy (strict)
+  ai-lint:
+    name: ai-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Detect AI project
+        id: detect
+        run: |
+          if [ -f ai/pyproject.toml ] && [[ -n "$(git ls-files -- 'ai/*.py')" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AI project has no tracked Python files or no pyproject.toml. Skipping."
+          fi
+      - if: steps.detect.outputs.exists == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - if: steps.detect.outputs.exists == 'true'
+        working-directory: ai
+        run: |
+          pip install -r requirements-dev.txt
+          ruff format --check .
+          ruff check .
+          mypy .
+
+  # Required check: pytest (an empty test suite is allowed until tests exist)
+  ai-test:
+    name: ai-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Detect AI project
+        id: detect
+        run: |
+          if [ -f ai/pyproject.toml ] && [[ -n "$(git ls-files -- 'ai/*.py')" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.detect.outputs.exists == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - if: steps.detect.outputs.exists == 'true'
+        working-directory: ai
+        run: |
+          pip install -r requirements-dev.txt
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          # exit code 5 = no tests collected
+          pytest || [ $? -eq 5 ]
