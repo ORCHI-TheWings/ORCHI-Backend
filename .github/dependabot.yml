@@ -6,7 +6,7 @@ updates:
       interval: weekly
       day: monday
       timezone: Asia/Seoul
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: chore
       include: scope
@@ -20,7 +20,7 @@ updates:
       interval: weekly
       day: monday
       timezone: Asia/Seoul
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: chore
       include: scope
