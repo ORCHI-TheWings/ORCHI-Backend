@@ -27,7 +27,7 @@ replay_pid*
 .gradle/
 build/
 out/
-!be/gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.jar
 *.class
 *.log
 hs_err_pid*
@@ -37,17 +37,6 @@ hs_err_pid*
 *.iml
 .vscode/
 *.swp
-
-# Python (ai/)
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.mypy_cache/
-.ruff_cache/
-.pytest_cache/
-.coverage
-htmlcov/
 
 # Secrets and local config - never commit
 .env
@@ -60,16 +49,6 @@ application-local.properties
 *.p12
 *.jks
 *.tfvars
-
-# Model weights and large artifacts - keep in S3, not in Git
-*.pt
-*.pth
-*.onnx
-*.h5
-*.ckpt
-*.safetensors
-ai/models/
-ai/weights/
 
 # OS
 .DS_Store

@@ -1,4 +1,0 @@
-# Dev tools for lint/test (pinned; Dependabot keeps them updated)
-ruff==0.17.3
-mypy==2.4.1
-pytest==9.2.0
