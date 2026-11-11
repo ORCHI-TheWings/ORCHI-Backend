@@ -1,21 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: gradle
-    directory: /be
-    schedule:
-      interval: weekly
-      day: monday
-      timezone: Asia/Seoul
-    open-pull-requests-limit: 0
-    commit-message:
-      prefix: chore
-      include: scope
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
-
-  - package-ecosystem: pip
-    directory: /ai
+    directory: /
     schedule:
       interval: weekly
       day: monday

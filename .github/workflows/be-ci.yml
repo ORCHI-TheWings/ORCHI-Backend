@@ -20,25 +20,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Detect Spring Boot project
-        id: detect
-        run: |
-          if [ -f be/gradlew ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::be/gradlew not found. Skipping until the Spring Boot project is added."
-          fi
-      - if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - if: steps.detect.outputs.exists == 'true'
-        uses: gradle/actions/setup-gradle@v5
-      - if: steps.detect.outputs.exists == 'true'
-        working-directory: be
-        run: |
+      - uses: gradle/actions/setup-gradle@v5
+      - run: |
           chmod +x gradlew
           ./gradlew spotlessCheck checkstyleMain checkstyleTest
 
@@ -49,30 +36,17 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - name: Detect Spring Boot project
-        id: detect
-        run: |
-          if [ -f be/gradlew ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::be/gradlew not found. Skipping until the Spring Boot project is added."
-          fi
-      - if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - if: steps.detect.outputs.exists == 'true'
-        uses: gradle/actions/setup-gradle@v5
-      - if: steps.detect.outputs.exists == 'true'
-        working-directory: be
-        run: |
+      - uses: gradle/actions/setup-gradle@v5
+      - run: |
           chmod +x gradlew
           ./gradlew build -x spotlessCheck -x checkstyleMain -x checkstyleTest
-      - if: failure() && steps.detect.outputs.exists == 'true'
+      - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: be-test-reports
-          path: be/build/reports/tests
+          path: build/reports/tests
           if-no-files-found: ignore
