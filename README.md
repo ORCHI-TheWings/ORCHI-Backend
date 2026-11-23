@@ -1,6 +1,8 @@
 # ORCI Backend
 
-합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. 회원가입, 로그인, 내 정보 조회 API가 들어 있습니다.
+합주온(ORCI) 백엔드 저장소입니다. 루트의 Spring Boot 프로젝트는 회원가입, 로그인, 내 정보 조회 API를 제공합니다. `ai/`는 별도로 실행하는 Python 악보 인식 워커입니다.
+
+AI 워커 실행 방법은 [ai/README.md](ai/README.md), 앱·API·SQS·S3 연결 흐름은 [AI 파이프라인 문서](docs/ai/01-pipeline.md)를 따릅니다.
 
 ## 기술 스택
 

@@ -1,0 +1,35 @@
+[project]
+name = "orci-ai"
+version = "0.1.0"
+description = "ORCI score image recognition worker"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "boto3>=1.40,<2",
+    "defusedxml>=0.7,<1",
+    "numpy>=2,<3",
+    "opencv-python-headless>=4.11,<5",
+    "pillow>=11,<14",
+    "pydantic>=2.11,<3",
+]
+
+[project.scripts]
+orci-ai = "orci_ai.cli:main"
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3,sqs]>=1.40,<2",
+    "mypy>=1.18,<3",
+    "ruff>=0.13,<1",
+    "types-defusedxml>=0.7,<1",
+]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.13"]
+build-backend = "uv_build"
+
+[tool.mypy]
+strict = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
