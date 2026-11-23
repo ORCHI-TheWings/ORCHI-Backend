@@ -1,0 +1,58 @@
+name: 버그 리포트
+description: 의도와 다르게 동작하는 문제를 알립니다.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 현상
+      description: 무엇이 어떻게 잘못되는지 적습니다. 에러 메시지는 그대로 붙여 넣습니다.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 재현 방법
+      description: 다른 사람이 그대로 따라 하면 같은 문제가 나도록 단계별로 적습니다.
+      placeholder: |
+        1. 악보 목록에서 '연습곡 A'를 연다
+        2. 3마디를 선택하고 재생한다
+        3. 재생이 1마디부터 시작된다
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대 동작
+      description: 원래 어떻게 동작해야 하는지 적습니다.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 발생 영역
+      multiple: true
+      options:
+        - 앱 (iPad)
+        - 앱 (휴대폰)
+        - API 서버
+        - AI 추론 서버
+        - 문서
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 환경
+      description: 기기 · OS · 앱 버전 또는 커밋 해시
+      placeholder: "iPad Air 5 / iPadOS 18.1 / a1b2c3d"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 로그 · 스크린샷
+      description: 관련 로그나 화면이 있으면 첨부합니다.

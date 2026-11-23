@@ -1,0 +1,42 @@
+name: 기능 제안
+description: 새 기능이나 기존 기능 개선을 제안합니다.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: 배경
+      description: 어떤 문제나 필요에서 나온 제안인지 적습니다.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 제안 내용
+      description: 무엇을 어떻게 만들지 적습니다. 관련 화면 · API · 테이블이 있으면 함께 적습니다.
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: 완료 조건
+      description: 이 이슈가 끝났다고 판단할 기준을 확인 가능한 문장으로 적습니다.
+      placeholder: |
+        - [ ] 마디를 선택하면 해당 마디부터 재생된다
+        - [ ] 선택 해제 시 처음부터 재생된다
+    validations:
+      required: true
+
+  - type: input
+    id: requirement
+    attributes:
+      label: 관련 요구사항 ID
+      placeholder: "FR-SCORE-03"
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 참고
+      description: 관련 문서, 디자인, 다른 이슈 링크
