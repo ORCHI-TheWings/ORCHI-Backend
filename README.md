@@ -81,6 +81,7 @@ SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
 
 ```
 .editorconfig, .gitattributes, .gitignore, LICENSE
+AGENTS.md                                코딩 에이전트용 가이드 (브랜치·PR 규칙)
 build.gradle, settings.gradle            Gradle 빌드 설정 (Groovy DSL)
 gradlew, gradlew.bat, gradle/wrapper/    Gradle 래퍼 8.14.3
 config/checkstyle/                       google_checks.xml, checkstyle-suppressions.xml
