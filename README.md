@@ -64,7 +64,7 @@ SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
 - JWT는 HS256으로 서명합니다. 클레임은 `sub`(사용자 id 문자열), `email`, `iat`, `exp`입니다.
 - CORS는 오리진 `http://localhost:5173`, 메서드 GET/POST/PUT/PATCH/DELETE/OPTIONS, 헤더 `Authorization`·`Content-Type`을 허용합니다.
 
-요청·응답 본문과 오류 형식은 [`docs/auth-contract.md`](docs/auth-contract.md)에 있습니다.
+요청·응답 본문과 오류 형식은 [`docs/backend/auth-contract.md`](docs/backend/auth-contract.md)에 있습니다.
 
 ## 환경 변수
 
@@ -81,12 +81,14 @@ SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
 
 ```
 .editorconfig, .gitattributes, .gitignore, LICENSE
+AGENTS.md                                코딩 에이전트용 가이드 (브랜치·PR 규칙)
 build.gradle, settings.gradle            Gradle 빌드 설정 (Groovy DSL)
 gradlew, gradlew.bat, gradle/wrapper/    Gradle 래퍼 8.14.3
 config/checkstyle/                       google_checks.xml, checkstyle-suppressions.xml
 .github/                                 CI 워크플로(be-ci.yml, pr-title.yml), dependabot.yml, PR 템플릿
 .env.example                             환경 변수 예시
-docs/auth-contract.md                    인증 API 계약
+docs/                                    ORCI-Docs 서브모듈 (공통 문서)
+docs/backend/auth-contract.md            인증 API 계약 (BE 전용, ORCI-Docs .gitignore 대상)
 src/main/java/com/thewings/orci/
 ├── OrciApplication.java
 ├── auth/      AuthController, AuthService, SignupRequest, LoginRequest, TokenResponse, UserResponse
