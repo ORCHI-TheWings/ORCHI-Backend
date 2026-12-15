@@ -14,7 +14,7 @@
 
 | # | 기능 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `feat/domain-schema` | [x] | [ ] | [ ] | [ ] | — |
+| 1 | `feat/domain-schema` | [x] | [x] | [x] | [x] | #13 |
 | 2 | `feat/auth-users` | [ ] | [ ] | [ ] | [ ] | — |
 | 3 | `feat/org-groups-memberships` | [ ] | [ ] | [ ] | [ ] | — |
 | 4 | `feat/announcements` | [ ] | [ ] | [ ] | [ ] | — |
