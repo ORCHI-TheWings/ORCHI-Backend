@@ -73,4 +73,9 @@ public class RefreshToken extends UuidEntity {
   public Instant getCreatedAt() {
     return createdAt;
   }
+
+  /** Reports whether the token is neither revoked nor expired at {@code now}. */
+  public boolean isUsableAt(Instant now) {
+    return revokedAt == null && expiresAt.isAfter(now);
+  }
 }

@@ -1,4 +1,4 @@
-package com.thewings.orci.common;
+package com.thewings.orci.common.web;
 
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -8,20 +8,23 @@ import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** OpenAPI document configuration. */
-@Configuration
+/**
+ * OpenAPI document served at {@code /v3/api-docs}.
+ *
+ * <p>Every operation requires the Bearer access token unless it declares an empty
+ * {@code @SecurityRequirements}, as the public operations do.
+ */
+@Configuration(proxyBeanMethods = false)
 public class OpenApiConfig {
 
+  /** Name of the security scheme, as in the specification. */
   public static final String BEARER = "bearerAuth";
 
-  /**
-   * Declares the Bearer JWT scheme so Swagger UI's "Authorize" button and generated clients know
-   * about it.
-   */
+  /** Declares the document metadata and the Bearer JWT scheme. */
   @Bean
   public OpenAPI openApi() {
     return new OpenAPI()
-        .info(new Info().title("ORCI Backend API").version("v1"))
+        .info(new Info().title("합주온 API").version("1.0.0"))
         .components(
             new Components()
                 .addSecuritySchemes(

@@ -14,6 +14,14 @@ spring:
 server:
   port: 8080
 
+orci:
+  jwt:
+    # HMAC key of the access tokens, at least 32 bytes. DEV ONLY default:
+    # set JWT_SECRET in every shared or deployed environment.
+    secret: ${JWT_SECRET:dev-only-change-me-orci-jwt-secret-0123456789}
+    access-ttl: ${JWT_ACCESS_TTL:15m}
+    refresh-ttl: ${JWT_REFRESH_TTL:30d}
+
 springdoc:
   api-docs:
     path: /v3/api-docs
