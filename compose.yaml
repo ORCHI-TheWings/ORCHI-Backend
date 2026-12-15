@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${DB_USER:-orci}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-orci}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:

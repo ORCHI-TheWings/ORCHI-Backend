@@ -287,9 +287,9 @@ CREATE TABLE accompaniment_part (
         REFERENCES score_part (score_part_id),
     CONSTRAINT ck_accompaniment_part_status
         CHECK (availability_status IN ('PENDING', 'AVAILABLE', 'UNAVAILABLE')),
-    -- Playback data exists only while the part is available.
+    -- A part is available exactly when it has playback data.
     CONSTRAINT ck_accompaniment_part_playback
-        CHECK (playback_data_ref IS NULL OR availability_status = 'AVAILABLE')
+        CHECK ((availability_status = 'AVAILABLE') = (playback_data_ref IS NOT NULL))
 );
 
 CREATE INDEX ix_accompaniment_part_version ON accompaniment_part (version_id);

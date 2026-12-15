@@ -1,6 +1,7 @@
 package com.thewings.orci.practice;
 
 import com.thewings.orci.common.id.UuidEntity;
+import com.thewings.orci.common.id.UuidV7;
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -16,10 +17,11 @@ import org.hibernate.type.SqlTypes;
 /**
  * Practice session of one user on one score version and part.
  *
- * <p>The key is the UUIDv7 the app generated, which makes session creation idempotent; {@code
- * requestFingerprint} identifies the creating request body so that a repeated request can be told
- * apart from a conflicting one. Start settings are immutable snapshots stored as JSON object text
- * in {@code jsonb} columns. Times are the app's clock, converted to UTC.
+ * <p>The key is the UUIDv7 the app generated (other UUID versions are rejected), which makes
+ * session creation idempotent; {@code requestFingerprint} identifies the creating request body so
+ * that a repeated request can be told apart from a conflicting one. Start settings are immutable
+ * snapshots stored as JSON object text in {@code jsonb} columns. Times are the app's clock,
+ * converted to UTC.
  */
 @Entity
 @Table(name = "practice_session")
@@ -82,6 +84,7 @@ public class PracticeSession extends UuidEntity {
    * @param accompanimentSnapshot accompaniment settings as JSON object text
    * @param startedAt start time sent by the app
    * @param requestFingerprint fingerprint of the creating request body
+   * @throws IllegalArgumentException if {@code sessionId} is not a UUIDv7
    */
   public PracticeSession(
       UUID sessionId,
@@ -94,7 +97,7 @@ public class PracticeSession extends UuidEntity {
       String accompanimentSnapshot,
       Instant startedAt,
       String requestFingerprint) {
-    super(sessionId);
+    super(UuidV7.requireV7(sessionId));
     this.userId = Objects.requireNonNull(userId, "userId");
     this.versionId = Objects.requireNonNull(versionId, "versionId");
     this.scorePartId = Objects.requireNonNull(scorePartId, "scorePartId");

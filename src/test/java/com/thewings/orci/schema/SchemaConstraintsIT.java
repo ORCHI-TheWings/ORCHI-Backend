@@ -10,6 +10,7 @@ import java.sql.Timestamp;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -85,6 +86,25 @@ class SchemaConstraintsIT extends IntegrationTestBase {
         .hasMessageContaining("ux_users_email");
   }
 
+  @Test
+  void accompanimentIsAvailableExactlyWithPlaybackRef() {
+    UUID group = insertRootGroup();
+    UUID score = insertScore(group);
+    UUID version = insertVersion(score, "ACTIVE");
+    UUID part = insertScorePart(score);
+
+    assertThatThrownBy(() -> insertAccompaniment(version, part, "AVAILABLE", null))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("ck_accompaniment_part_playback");
+    assertThatThrownBy(() -> insertAccompaniment(version, part, "PENDING", "acc/1.mid"))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("ck_accompaniment_part_playback");
+
+    assertThatNoException()
+        .isThrownBy(() -> insertAccompaniment(version, part, "AVAILABLE", "acc/2.mid"));
+    assertThatNoException().isThrownBy(() -> insertAccompaniment(version, part, "PENDING", null));
+  }
+
   private UUID insertUser(String email) {
     UUID id = Ids.next();
     jdbc.update(
@@ -155,14 +175,36 @@ class SchemaConstraintsIT extends IntegrationTestBase {
     return id;
   }
 
-  private void insertVersion(UUID score, String status) {
+  private UUID insertVersion(UUID score, String status) {
+    UUID id = Ids.next();
     jdbc.update(
         "INSERT INTO score_version (version_id, score_id, version_status, created_at,"
             + " status_changed_at) VALUES (?, ?, ?, ?, ?)",
-        Ids.next(),
+        id,
         score,
         status,
         AT,
         AT);
+    return id;
+  }
+
+  private UUID insertScorePart(UUID score) {
+    UUID id = Ids.next();
+    jdbc.update(
+        "INSERT INTO score_part (score_part_id, score_id, part_name) VALUES (?, ?, '1st')",
+        id,
+        score);
+    return id;
+  }
+
+  private void insertAccompaniment(UUID version, UUID part, String status, String ref) {
+    jdbc.update(
+        "INSERT INTO accompaniment_part (accompaniment_id, version_id, score_part_id,"
+            + " playback_data_ref, availability_status) VALUES (?, ?, ?, ?, ?)",
+        Ids.next(),
+        version,
+        part,
+        ref,
+        status);
   }
 }

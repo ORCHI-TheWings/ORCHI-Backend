@@ -14,7 +14,8 @@ import java.util.UUID;
 /**
  * Accompaniment playback of one part of a score version.
  *
- * <p>{@code playbackDataRef} is set only while the part is {@code AVAILABLE}.
+ * <p>A part is {@code AVAILABLE} exactly when it has a {@code playbackDataRef}; every other status
+ * has none. The constructor enforces this, and so does a CHECK constraint in the database.
  */
 @Entity
 @Table(name = "accompaniment_part")
@@ -38,18 +39,41 @@ public class AccompanimentPart extends UuidEntity {
   protected AccompanimentPart() {}
 
   /**
-   * Creates an accompaniment part without playback data.
+   * Creates an accompaniment part.
    *
    * @param versionId score version
    * @param scorePartId accompanied part
    * @param availabilityStatus playback availability
+   * @param playbackDataRef object key of the playback data: required for {@code AVAILABLE}, {@code
+   *     null} otherwise
+   * @throws IllegalArgumentException if the status and the reference do not match
    */
   public AccompanimentPart(
-      UUID versionId, UUID scorePartId, AvailabilityStatus availabilityStatus) {
+      UUID versionId,
+      UUID scorePartId,
+      AvailabilityStatus availabilityStatus,
+      String playbackDataRef) {
     super(Ids.next());
     this.versionId = Objects.requireNonNull(versionId, "versionId");
     this.scorePartId = Objects.requireNonNull(scorePartId, "scorePartId");
-    this.availabilityStatus = Objects.requireNonNull(availabilityStatus, "availabilityStatus");
+    applyPlayback(availabilityStatus, playbackDataRef);
+  }
+
+  /**
+   * Sets the status and the playback reference together, so that the part is {@code AVAILABLE}
+   * exactly when it has a reference. Every change of either field goes through here.
+   */
+  private void applyPlayback(AvailabilityStatus status, String ref) {
+    Objects.requireNonNull(status, "availabilityStatus");
+    if (status == AvailabilityStatus.AVAILABLE) {
+      if (ref == null || ref.isBlank()) {
+        throw new IllegalArgumentException("AVAILABLE requires a playbackDataRef");
+      }
+    } else if (ref != null) {
+      throw new IllegalArgumentException(status + " must not have a playbackDataRef");
+    }
+    this.availabilityStatus = status;
+    this.playbackDataRef = ref;
   }
 
   public UUID getVersionId() {

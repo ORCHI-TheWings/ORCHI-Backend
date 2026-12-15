@@ -60,14 +60,31 @@ public final class UuidV7 {
   }
 
   /**
+   * Reports whether {@code uuid} has version {@code 7} and the RFC 9562 variant (bits {@code 10}).
+   */
+  public static boolean isV7(UUID uuid) {
+    return uuid.version() == (int) VERSION && uuid.variant() == 2;
+  }
+
+  /**
+   * Returns {@code uuid} if it is a version 7 UUID.
+   *
+   * @throws IllegalArgumentException if the value is not a version 7 UUID with the RFC 9562 variant
+   */
+  public static UUID requireV7(UUID uuid) {
+    Objects.requireNonNull(uuid, "uuid");
+    if (!isV7(uuid)) {
+      throw new IllegalArgumentException("Not a UUIDv7: " + uuid);
+    }
+    return uuid;
+  }
+
+  /**
    * Returns the creation instant embedded in a version 7 UUID.
    *
    * @throws IllegalArgumentException if the value is not a version 7 UUID
    */
   public static Instant timestampOf(UUID uuid) {
-    if (uuid.version() != (int) VERSION) {
-      throw new IllegalArgumentException("Not a UUIDv7: " + uuid);
-    }
-    return Instant.ofEpochMilli(uuid.getMostSignificantBits() >>> 16);
+    return Instant.ofEpochMilli(requireV7(uuid).getMostSignificantBits() >>> 16);
   }
 }
