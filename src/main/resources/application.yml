@@ -14,6 +14,14 @@ spring:
 server:
   port: 8080
 
+orci:
+  jwt:
+    # HMAC key of the access tokens, at least 32 bytes. Required, no default: the application
+    # does not start without JWT_SECRET. Local runs take it from .env (see .env.example).
+    secret: ${JWT_SECRET:}
+    access-ttl: ${JWT_ACCESS_TTL:15m}
+    refresh-ttl: ${JWT_REFRESH_TTL:30d}
+
 springdoc:
   api-docs:
     path: /v3/api-docs
