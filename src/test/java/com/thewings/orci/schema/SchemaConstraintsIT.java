@@ -93,16 +93,75 @@ class SchemaConstraintsIT extends IntegrationTestBase {
     UUID version = insertVersion(score, "ACTIVE");
     UUID part = insertScorePart(score);
 
-    assertThatThrownBy(() -> insertAccompaniment(version, part, "AVAILABLE", null))
-        .isInstanceOf(DataIntegrityViolationException.class)
-        .hasMessageContaining("ck_accompaniment_part_playback");
-    assertThatThrownBy(() -> insertAccompaniment(version, part, "PENDING", "acc/1.mid"))
-        .isInstanceOf(DataIntegrityViolationException.class)
-        .hasMessageContaining("ck_accompaniment_part_playback");
+    String[][] rejected = {
+      {"AVAILABLE", null},
+      {"AVAILABLE", ""},
+      {"AVAILABLE", "   "},
+      {"PENDING", "acc/1.mid"},
+      {"PENDING", ""},
+      {"UNAVAILABLE", "acc/1.mid"}
+    };
+    for (String[] row : rejected) {
+      assertThatThrownBy(() -> insertAccompaniment(version, part, row[0], row[1]))
+          .as("%s with ref %s", row[0], row[1])
+          .isInstanceOf(DataIntegrityViolationException.class)
+          .hasMessageContaining("ck_accompaniment_part_playback");
+    }
 
     assertThatNoException()
         .isThrownBy(() -> insertAccompaniment(version, part, "AVAILABLE", "acc/2.mid"));
     assertThatNoException().isThrownBy(() -> insertAccompaniment(version, part, "PENDING", null));
+    assertThatNoException()
+        .isThrownBy(() -> insertAccompaniment(version, part, "UNAVAILABLE", null));
+  }
+
+  @Test
+  void oneActiveVersionPerScore() {
+    UUID score = insertScore(insertRootGroup());
+    UUID first = insertVersion(score, "ACTIVE");
+
+    assertThatThrownBy(() -> insertVersion(score, "ACTIVE"))
+        .isInstanceOf(DuplicateKeyException.class)
+        .hasMessageContaining("ux_score_version_one_active");
+
+    UUID second = insertVersion(score, "DRAFT");
+    assertThatThrownBy(() -> setVersionStatus(second, "ACTIVE"))
+        .isInstanceOf(DuplicateKeyException.class)
+        .hasMessageContaining("ux_score_version_one_active");
+
+    setVersionStatus(first, "SUPERSEDED");
+    assertThatNoException().isThrownBy(() -> setVersionStatus(second, "ACTIVE"));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT version_id FROM score_version"
+                    + " WHERE score_id = ? AND version_status = 'ACTIVE'",
+                UUID.class,
+                score))
+        .isEqualTo(second);
+  }
+
+  @Test
+  void stableKeysAreUniqueWithinTheirScope() {
+    UUID score = insertScore(insertRootGroup());
+    UUID version1 = insertVersion(score, "ACTIVE");
+    UUID version2 = insertVersion(score, "DRAFT");
+    UUID part1 = insertScorePart(score);
+    UUID part2 = insertScorePart(score);
+
+    // Measures: stable_key is unique within (version, part).
+    UUID measure = insertMeasure(version1, part1, "m-1");
+    assertThatThrownBy(() -> insertMeasure(version1, part1, "m-1"))
+        .isInstanceOf(DuplicateKeyException.class)
+        .hasMessageContaining("uk_measure_stable_key");
+    assertThatNoException().isThrownBy(() -> insertMeasure(version1, part2, "m-1"));
+    UUID otherMeasure = insertMeasure(version2, part1, "m-1");
+
+    // Elements: stable_key is unique within the measure.
+    insertElement(measure, "e-1");
+    assertThatNoException().isThrownBy(() -> insertElement(otherMeasure, "e-1"));
+    assertThatThrownBy(() -> insertElement(measure, "e-1"))
+        .isInstanceOf(DuplicateKeyException.class)
+        .hasMessageContaining("uk_music_element_stable_key");
   }
 
   private UUID insertUser(String email) {
@@ -186,6 +245,33 @@ class SchemaConstraintsIT extends IntegrationTestBase {
         AT,
         AT);
     return id;
+  }
+
+  private void setVersionStatus(UUID version, String status) {
+    jdbc.update(
+        "UPDATE score_version SET version_status = ? WHERE version_id = ?", status, version);
+  }
+
+  private UUID insertMeasure(UUID version, UUID part, String stableKey) {
+    UUID id = Ids.next();
+    jdbc.update(
+        "INSERT INTO measure (measure_id, version_id, score_part_id, stable_key, display_number,"
+            + " play_order) VALUES (?, ?, ?, ?, '1', 1)",
+        id,
+        version,
+        part,
+        stableKey);
+    return id;
+  }
+
+  private void insertElement(UUID measure, String stableKey) {
+    jdbc.update(
+        "INSERT INTO music_element (element_id, measure_id, stable_key, element_type,"
+            + " beat_offset, duration, value_payload, source_position, recognition_status)"
+            + " VALUES (?, ?, ?, 'NOTE', 0, 1, '{}'::jsonb, '{}'::jsonb, 'RECOGNIZED')",
+        Ids.next(),
+        measure,
+        stableKey);
   }
 
   private UUID insertScorePart(UUID score) {

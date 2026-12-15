@@ -183,6 +183,10 @@ CREATE TABLE score_version (
 -- A score has at most one open draft.
 CREATE UNIQUE INDEX ux_score_version_one_draft
     ON score_version (score_id) WHERE version_status = 'DRAFT';
+-- A score has at most one active version. Publishing must supersede the previous active version
+-- before it activates the new one (the index is checked per statement).
+CREATE UNIQUE INDEX ux_score_version_one_active
+    ON score_version (score_id) WHERE version_status = 'ACTIVE';
 CREATE INDEX ix_score_version_score ON score_version (score_id);
 CREATE INDEX ix_score_version_base ON score_version (base_version_id);
 CREATE INDEX ix_score_version_created_by ON score_version (created_by);
@@ -218,6 +222,8 @@ CREATE TABLE measure (
     CONSTRAINT pk_measure PRIMARY KEY (measure_id),
     -- Target of the composite foreign key that keeps annotations on measures of their version.
     CONSTRAINT uk_measure_version UNIQUE (measure_id, version_id),
+    -- stable_key identifies a measure within one version and part.
+    CONSTRAINT uk_measure_stable_key UNIQUE (version_id, score_part_id, stable_key),
     CONSTRAINT fk_measure_version FOREIGN KEY (version_id) REFERENCES score_version (version_id),
     CONSTRAINT fk_measure_score_part FOREIGN KEY (score_part_id)
         REFERENCES score_part (score_part_id)
@@ -239,14 +245,14 @@ CREATE TABLE music_element (
     CONSTRAINT pk_music_element PRIMARY KEY (element_id),
     -- Target of the composite foreign key that keeps feedback elements in their measure.
     CONSTRAINT uk_music_element_measure UNIQUE (element_id, measure_id),
+    -- stable_key identifies an element within its measure; also serves lookups by measure_id.
+    CONSTRAINT uk_music_element_stable_key UNIQUE (measure_id, stable_key),
     CONSTRAINT fk_music_element_measure FOREIGN KEY (measure_id) REFERENCES measure (measure_id),
     CONSTRAINT ck_music_element_type
         CHECK (element_type IN ('NOTE', 'REST', 'REHEARSAL_LETTER', 'CUE', 'SYMBOL')),
     CONSTRAINT ck_music_element_recognition_status
         CHECK (recognition_status IN ('RECOGNIZED', 'UNCERTAIN', 'CORRECTED', 'USER_ADDED'))
 );
-
-CREATE INDEX ix_music_element_measure ON music_element (measure_id);
 
 CREATE TABLE annotation (
     annotation_id   uuid        NOT NULL,
@@ -287,9 +293,11 @@ CREATE TABLE accompaniment_part (
         REFERENCES score_part (score_part_id),
     CONSTRAINT ck_accompaniment_part_status
         CHECK (availability_status IN ('PENDING', 'AVAILABLE', 'UNAVAILABLE')),
-    -- A part is available exactly when it has playback data.
-    CONSTRAINT ck_accompaniment_part_playback
-        CHECK ((availability_status = 'AVAILABLE') = (playback_data_ref IS NOT NULL))
+    -- A part is available exactly when it has (non-blank) playback data.
+    CONSTRAINT ck_accompaniment_part_playback CHECK (
+        (availability_status = 'AVAILABLE'
+            AND playback_data_ref IS NOT NULL AND btrim(playback_data_ref) <> '')
+        OR (availability_status <> 'AVAILABLE' AND playback_data_ref IS NULL))
 );
 
 CREATE INDEX ix_accompaniment_part_version ON accompaniment_part (version_id);
