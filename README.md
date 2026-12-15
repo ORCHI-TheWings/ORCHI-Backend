@@ -25,9 +25,9 @@
 모든 명령은 저장소 루트에서 실행합니다.
 
 ```bash
-cp .env.example .env            # 선택. 값을 바꿀 때만 필요합니다
+cp .env.example .env            # 처음 한 번. 로컬 개발용 JWT_SECRET이 들어 있습니다
 docker compose up -d            # PostgreSQL 17 (localhost:5432, DB/사용자/비밀번호 orci)
-set -a; source .env; set +a     # .env를 만들었다면 앱에도 같은 값을 넘깁니다
+set -a; source .env; set +a     # 앱에 .env 값을 넘깁니다. JWT_SECRET이 없으면 앱이 시작하지 않습니다
 ./gradlew bootRun               # http://localhost:8080 — 시작할 때 Flyway가 마이그레이션을 적용합니다
 ```
 
@@ -50,7 +50,7 @@ curl -s localhost:8080/actuator/health    # "status":"UP"
 
 Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainers가 Docker를 찾도록 `DOCKER_HOST`를 지정합니다. 예: `export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`.
 
-통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
+테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선합니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
 
 ## 엔드포인트
 
@@ -61,7 +61,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | POST | `/api/v1/auth/login` | `login` | 공개 | `200` 토큰 쌍. 틀리면 `401 INVALID_CREDENTIALS`(이메일·비밀번호 중 무엇이 틀렸는지 구분하지 않음) |
 | POST | `/api/v1/auth/refresh` | `refreshToken` | 공개 | `200` 새 토큰 쌍, 보낸 refresh 토큰은 폐기. 폐기·만료·모르는 토큰은 `401 INVALID_REFRESH_TOKEN` |
 | POST | `/api/v1/auth/logout` | `logout` | 로그인 | `204`. 본인 refresh 토큰만 폐기하고, 남의 토큰이나 모르는 값은 아무 일 없이 `204` |
-| GET | `/api/v1/users?email=` | `listUsers` | 활성 LEADER 소속 | `200` 이메일 완전 일치 검색(`UserSummaryPage`). LEADER가 아니면 `403`. 소속 기능이 들어오기 전까지는 항상 `403` |
+| GET | `/api/v1/users?email=&page=&size=` | `listUsers` | 활성 LEADER 소속 | `200` 이메일 완전 일치 검색(`UserSummaryPage`). LEADER가 아니면 `403`. 소속 기능이 들어오기 전까지는 항상 `403` |
 | POST | `/api/v1/users` | `createUser` | 공개 | `201` + `Location: /api/v1/users/{userId}`. 이메일 중복은 `409 EMAIL_ALREADY_REGISTERED` |
 | GET | `/api/v1/users/{userId}` | `getUser` | 로그인 | `200`. 본인이면 `User`, 남이면 `userId`·`displayName`만 |
 | PATCH | `/api/v1/users/{userId}` | `updateUser` | 본인 | `200`. `displayName`·`timezone` 중 보낸 것만 바뀝니다 |
@@ -74,6 +74,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 - 권한이 "본인"인 연산에서 `{userId}`가 요청자가 아니면 `403`, 그런 사용자가 없으면 `404`입니다.
 - 오류 본문은 `application/problem+json`입니다. 도메인 거부는 `type: https://orci.app/problems/<code를 kebab-case로>`와 확장 필드 `code`를 갖고, 검증 실패(`400`)는 `errors: [{field, message}]`를 갖습니다. 전체 `code` 목록은 `common/error/ApiErrorCode`에 있습니다.
 - 요청 본문의 시각은 offset이 있는 ISO 8601(`2026-11-05T18:00:00+09:00`)이어야 하고, 없으면 `400`입니다. 응답 시각은 UTC(`...Z`)입니다.
+- 페이지 목록의 쿼리는 `page`(0부터, 기본 0, 최대 21474836)와 `size`(1~100, 기본 20)입니다. 범위를 벗어나거나 숫자가 아니면 `400`이고 `errors`에 그 파라미터가 들어갑니다. `size` 상한은 명세에 없어 이 프로젝트가 정했습니다.
 - 예전 경로 `/api/auth/signup`, `/api/auth/login`, `/api/me`는 없습니다.
 - CORS는 오리진 `http://localhost:5173`, 메서드 GET/POST/PUT/PATCH/DELETE/OPTIONS, 헤더 `Authorization`·`Content-Type`을 허용하고 응답 헤더 `Location`을 노출합니다.
 
@@ -84,11 +85,11 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `DB_URL` | `spring.datasource.url` | `jdbc:postgresql://localhost:5432/orci` | 앱이 접속할 PostgreSQL |
 | `DB_USER` / `DB_PASSWORD` | `spring.datasource.username` / `password` | `orci` / `orci` | 앱과 `compose.yaml`의 PostgreSQL이 함께 씁니다 |
 | `DB_NAME` / `DB_PORT` | (`compose.yaml`만) | `orci` / `5432` | 컨테이너의 데이터베이스 이름과 호스트 포트 |
-| `JWT_SECRET` | `orci.jwt.secret` | 개발용 고정 값 | access 토큰의 HMAC 키, 32바이트 이상. **공유·배포 환경에서는 반드시 지정합니다** |
+| `JWT_SECRET` | `orci.jwt.secret` | 없음 (**필수**) | access 토큰의 HMAC 키, UTF-8 32바이트 이상. 없거나 비었거나 짧으면 앱이 시작하지 않습니다. 로컬 개발 값은 `.env.example`에 있고, 공유·배포 환경은 따로 만듭니다(예: `openssl rand -base64 48`) |
 | `JWT_ACCESS_TTL` | `orci.jwt.access-ttl` | `15m` | access 토큰 만료 시간 (`Duration` 형식: `15m`, `1h` 등) |
 | `JWT_REFRESH_TTL` | `orci.jwt.refresh-ttl` | `30d` | refresh 토큰 만료 시간 |
 
-DB 변수의 예시 값은 [`.env.example`](.env.example)에 있습니다. `JWT_SECRET`과 토큰 만료 시간은 필요할 때 `.env`에 직접 더합니다.
+예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간은 필요할 때 `.env`에 더합니다.
 
 ## 프로젝트 구성
 
@@ -120,9 +121,11 @@ src/test/java/com/thewings/orci/
 ├── support/       IntegrationTestBase, AuthFixtures
 ├── schema/        스키마·시작 검사 (AT-01~AT-05)
 ├── architecture/  ArchitectureTest (AT-06)
-├── account/       인증·사용자 연산 (AT-07~AT-12, AT-70)
+├── common/        UuidV7·PageParams 단위 테스트
+├── account/       인증·사용자 연산 (AT-07~AT-12, AT-70), JWT 키 필수 검사, 페이지 파라미터 범위
 └── contract/      OpenApiContractTest (명세 스냅샷과 연산 비교)
 src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs c722e4b). CI는 서브모듈을 받지 않습니다
+src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
 
 패키지 의존 방향(오른쪽이 왼쪽을 import): `common` ← `security` ← `account` ← `org` ← `score` ← `notation` ← `practice`. `jobs`는 `common`만 import하고 `score`·`notation`·`ops`만 `jobs`를 import합니다. `infra`·`ops`는 아무도 import하지 않습니다. `ArchitectureTest`가 이 규칙을 검사합니다.
@@ -135,7 +138,7 @@ src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Do
 2. 다른 패키지의 Entity는 `@ManyToOne`이 아니라 `UUID` 컬럼으로 참조합니다. 외래 키는 마이그레이션에만 둡니다.
 3. enum은 `@Enumerated(EnumType.STRING)`과 `varchar` 컬럼 + `CHECK` 제약으로 저장합니다. JSON payload는 `@JdbcTypeCode(SqlTypes.JSON) String` 속성과 `jsonb` 컬럼으로 두고, DTO와는 `JsonPayloads`로 `Map<String, Object>`로 바꿉니다. 시각은 `Instant` ↔ `timestamptz`이고 현재 시각은 `Clock` 빈에서 읽습니다.
 4. 스키마 변경은 새 마이그레이션 파일 `V{기능번호}_{n}__설명.sql`로만 합니다. 병합된 마이그레이션(`V1__baseline.sql` 포함)은 고치지 않습니다.
-5. 컨트롤러는 `@RequestMapping(ApiPaths.V1)` 아래에 명세의 경로를 두고, 메서드 이름을 명세의 `operationId`로 합니다. 요청 record는 명세의 스키마 이름 그대로, 응답 record는 `XxxResponse`에 `@Schema(name = "Xxx")`를 붙이고, 페이지 응답은 `XxxPage(List<…> content, PageMeta page)`로 만듭니다. 요청자는 `@AuthenticationPrincipal AuthenticatedUser`로 받습니다.
+5. 컨트롤러는 `@RequestMapping(ApiPaths.V1)` 아래에 명세의 경로를 두고, 메서드 이름을 명세의 `operationId`로 합니다. 요청 record는 명세의 스키마 이름 그대로, 응답 record는 `XxxResponse`에 `@Schema(name = "Xxx")`를 붙이고, 페이지 응답은 `XxxPage(List<…> content, PageMeta page)`로 만듭니다. 페이지 쿼리는 `@Valid @ParameterObject PageParams paging` 하나로 받고 서비스에서 `paging.toPageable(sort)`로 씁니다(기본값·범위 검사 포함). 요청자는 `@AuthenticationPrincipal AuthenticatedUser`로 받습니다.
 6. 서비스는 `new DomainException(ApiErrorCode.…)`(도메인 거부), `new DomainException(HttpProblem.FORBIDDEN)`·`HttpProblem.NOT_FOUND`(권한·열람 범위)로만 거부합니다. 경합할 수 있는 유일 인덱스 위반은 `DatabaseConstraints.violated`로 사전 검사와 같은 코드로 바꿉니다.
 7. 다른 패키지가 구현할 지점은 그 패키지의 `spi`에 인터페이스로 두고 `ObjectProvider`로 받습니다(구현이 없어도 동작). 명세의 공개 연산은 `security/SecurityConfig.java`에만 추가합니다.
 

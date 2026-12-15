@@ -11,9 +11,8 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.PositiveOrZero;
 import java.util.UUID;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -44,9 +43,8 @@ public class UserController {
   public UserSummaryPage listUsers(
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
       @RequestParam @NotBlank String email,
-      @RequestParam(defaultValue = PageParams.DEFAULT_PAGE) @PositiveOrZero int page,
-      @RequestParam(defaultValue = PageParams.DEFAULT_SIZE) @Positive int size) {
-    return userService.listUsers(caller.userId(), email, page, size);
+      @Valid @ParameterObject PageParams paging) {
+    return userService.listUsers(caller.userId(), email, paging);
   }
 
   /** {@code createUser} ({@code ANONYMOUS}): signs up. */

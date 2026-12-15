@@ -7,13 +7,13 @@ import com.thewings.orci.common.error.DatabaseConstraints;
 import com.thewings.orci.common.error.DomainException;
 import com.thewings.orci.common.error.HttpProblem;
 import com.thewings.orci.common.page.PageMeta;
+import com.thewings.orci.common.page.PageParams;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -62,13 +62,13 @@ public class UserService {
    * @throws DomainException {@code 403} when the caller has no active LEADER membership
    */
   @Transactional(readOnly = true)
-  public UserSummaryPage listUsers(UUID callerId, String email, int page, int size) {
+  public UserSummaryPage listUsers(UUID callerId, String email, PageParams paging) {
     if (leaderDirectories.orderedStream().noneMatch(leaders -> leaders.isAnyLeader(callerId))) {
       throw new DomainException(HttpProblem.FORBIDDEN);
     }
     Page<User> found =
         users.findByEmail(
-            User.normalizeEmail(email), PageRequest.of(page, size, Sort.by(Sort.Order.asc("id"))));
+            User.normalizeEmail(email), paging.toPageable(Sort.by(Sort.Order.asc("id"))));
     return new UserSummaryPage(
         found.getContent().stream().map(UserSummaryResponse::of).toList(), PageMeta.of(found));
   }
