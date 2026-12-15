@@ -25,18 +25,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
   /** One field-level validation error. */
   public record FieldErrorResponse(String field, String message) {}
 
-  /** Maps a duplicate email to a 409 problem. */
-  @ExceptionHandler(EmailAlreadyRegisteredException.class)
-  public ProblemDetail handleEmailAlreadyRegistered(EmailAlreadyRegisteredException ex) {
-    ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
-    problem.setTitle("Email already registered");
-    return problem;
-  }
-
-  /**
-   * Bad credentials on login, and missing/invalid Bearer token (routed here from Security's entry
-   * point).
-   */
+  /** Missing or invalid Bearer token, routed here from Security's entry point. */
   @ExceptionHandler(AuthenticationException.class)
   public ProblemDetail handleAuthentication(AuthenticationException ex) {
     String detail =

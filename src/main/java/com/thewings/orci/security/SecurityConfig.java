@@ -8,21 +8,29 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
-/** Stateless JWT security configuration. */
+/**
+ * Stateless security configuration.
+ *
+ * <p>Only the public API operations of the specification (sign-up, login, token refresh), the API
+ * documentation and the health endpoint are reachable without authentication. Every other request
+ * requires an authenticated caller.
+ */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
-  /** Paths reachable without a Bearer token. Everything else requires auth. */
+  /** API operations that the specification marks {@code ANONYMOUS}. All of them are POST. */
+  private static final String[] PUBLIC_API_POST_PATHS = {
+    "/api/v1/users", "/api/v1/auth/login", "/api/v1/auth/refresh"
+  };
+
+  /** Documentation and health paths reachable without a Bearer token. */
   private static final String[] PUBLIC_PATHS = {
     "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/actuator/health"
   };
@@ -31,7 +39,6 @@ public class SecurityConfig {
   @Bean
   public SecurityFilterChain securityFilterChain(
       HttpSecurity http,
-      JwtAuthFilter jwtAuthFilter,
       @Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver)
       throws Exception {
     return http.csrf(csrf -> csrf.disable())
@@ -42,7 +49,7 @@ public class SecurityConfig {
         .logout(logout -> logout.disable())
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login")
+                auth.requestMatchers(HttpMethod.POST, PUBLIC_API_POST_PATHS)
                     .permitAll()
                     .requestMatchers(PUBLIC_PATHS)
                     .permitAll()
@@ -55,7 +62,6 @@ public class SecurityConfig {
                 ex.authenticationEntryPoint(
                     (request, response, authException) ->
                         exceptionResolver.resolveException(request, response, null, authException)))
-        .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
         .build();
   }
 
@@ -69,11 +75,5 @@ public class SecurityConfig {
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     source.registerCorsConfiguration("/**", config);
     return source;
-  }
-
-  /** Provides the BCrypt password encoder. */
-  @Bean
-  public PasswordEncoder passwordEncoder() {
-    return new BCryptPasswordEncoder();
   }
 }
