@@ -68,4 +68,14 @@ public class Score extends UuidEntity {
   public SourceType getSourceType() {
     return sourceType;
   }
+
+  /** Replaces the title. */
+  public void rename(String title) {
+    this.title = Objects.requireNonNull(title, "title");
+  }
+
+  /** Replaces the song title. */
+  public void changeSongTitle(String songTitle) {
+    this.songTitle = Objects.requireNonNull(songTitle, "songTitle");
+  }
 }

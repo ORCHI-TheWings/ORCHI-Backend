@@ -18,7 +18,7 @@
 | 2 | `feat/auth-users` | [x] | [x] | [x] | [x] | #14 |
 | 3 | `feat/org-groups-memberships` | [x] | [x] | [x] | [x] | #15 |
 | 4 | `feat/announcements` | [x] | [x] | [x] | [x] | #16 |
-| 5 | `feat/scores-parts` | [ ] | [ ] | [ ] | [ ] | — |
+| 5 | `feat/scores-parts` | [x] | [ ] | [ ] | [ ] | — |
 | 6 | `feat/jobs-storage-core` | [ ] | [ ] | [ ] | [ ] | — |
 | 7 | `feat/score-versions-files` | [ ] | [ ] | [ ] | [ ] | — |
 | 8 | `feat/notation-measures-elements` | [ ] | [ ] | [ ] | [ ] | — |
