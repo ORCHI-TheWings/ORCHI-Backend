@@ -2,22 +2,17 @@ spring:
   application:
     name: orci-backend
   datasource:
-    url: jdbc:h2:mem:orci;DB_CLOSE_DELAY=-1
-    username: sa
-    password: ""
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/orci}
+    username: ${DB_USER:orci}
+    password: ${DB_PASSWORD:orci}
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      # Flyway owns the schema (src/main/resources/db/migration); Hibernate only checks it.
+      ddl-auto: validate
     open-in-view: false
 
 server:
   port: 8080
-
-app:
-  jwt:
-    # DEV ONLY default. Override with JWT_SECRET in any shared/deployed environment (>= 32 bytes).
-    secret: ${JWT_SECRET:dev-only-change-me-orci-jwt-secret-0123456789}
-    expires-in-seconds: ${JWT_EXPIRES_IN_SECONDS:86400}
 
 springdoc:
   api-docs:
@@ -30,16 +25,3 @@ management:
     web:
       exposure:
         include: health
-
----
-spring:
-  config:
-    activate:
-      on-profile: postgres
-  datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/orci}
-    username: ${DB_USER:orci}
-    password: ${DB_PASSWORD:orci}
-  jpa:
-    hibernate:
-      ddl-auto: update

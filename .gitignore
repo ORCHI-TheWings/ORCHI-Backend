@@ -53,3 +53,6 @@ application-local.properties
 # OS
 .DS_Store
 Thumbs.db
+
+# plan-loop working files (local only)
+plan/

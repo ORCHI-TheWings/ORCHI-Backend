@@ -7,9 +7,8 @@ import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoCon
 /**
  * Entry point of the ORCI backend API.
  *
- * <p>Excludes {@code UserDetailsServiceAutoConfiguration} because {@code AuthService} verifies
- * passwords directly via {@code PasswordEncoder}; the auto-configured in-memory user (and its
- * "generated security password" log) is unused.
+ * <p>Excludes {@code UserDetailsServiceAutoConfiguration} because authentication is token based;
+ * the auto-configured in-memory user (and its "generated security password" log) is unused.
  */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class OrciApplication {
