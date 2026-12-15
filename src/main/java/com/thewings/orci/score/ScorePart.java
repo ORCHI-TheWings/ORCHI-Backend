@@ -52,4 +52,18 @@ public class ScorePart extends UuidEntity {
   public String getPartName() {
     return partName;
   }
+
+  /** Replaces the part name. */
+  public void rename(String partName) {
+    this.partName = Objects.requireNonNull(partName, "partName");
+  }
+
+  /**
+   * Replaces the instrument.
+   *
+   * @param instrumentId the instrument, or {@code null} for none
+   */
+  public void changeInstrument(UUID instrumentId) {
+    this.instrumentId = instrumentId;
+  }
 }
