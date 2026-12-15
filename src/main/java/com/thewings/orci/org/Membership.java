@@ -89,4 +89,53 @@ public class Membership extends UuidEntity {
   public Instant getStatusChangedAt() {
     return statusChangedAt;
   }
+
+  /** Reports whether the membership is {@code ACTIVE}. */
+  public boolean isActive() {
+    return membershipStatus == MembershipStatus.ACTIVE;
+  }
+
+  /** Reports whether the role is {@code LEADER}. */
+  public boolean isLeader() {
+    return role == MembershipRole.LEADER;
+  }
+
+  /**
+   * Moves the membership to another group of the same tree; only {@code groupId} changes.
+   *
+   * @param group the new group
+   * @throws IllegalArgumentException if the group belongs to another tree
+   */
+  public void moveTo(PartGroup group) {
+    requireActive();
+    if (!group.getRootGroupId().equals(rootGroupId)) {
+      throw new IllegalArgumentException(
+          "Group " + group.getId() + " is not in the tree " + rootGroupId);
+    }
+    this.groupId = group.getId();
+  }
+
+  /** Replaces the role in the group. */
+  public void changeRole(MembershipRole role) {
+    requireActive();
+    this.role = Objects.requireNonNull(role, "role");
+  }
+
+  /**
+   * Ends the membership ({@code leave}, {@code removeMember}, {@code deleteGroup} or account
+   * withdrawal): records the {@code WITHDRAWN} status. The row stays for the retention period.
+   *
+   * @param now time of the withdrawal
+   */
+  public void withdraw(Instant now) {
+    requireActive();
+    this.membershipStatus = MembershipStatus.WITHDRAWN;
+    this.statusChangedAt = Objects.requireNonNull(now, "now");
+  }
+
+  private void requireActive() {
+    if (!isActive()) {
+      throw new IllegalStateException("Membership " + getId() + " is not active");
+    }
+  }
 }

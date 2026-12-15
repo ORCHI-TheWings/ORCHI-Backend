@@ -94,4 +94,33 @@ public class PartGroup extends UuidEntity {
   public Instant getStatusChangedAt() {
     return statusChangedAt;
   }
+
+  /** Reports whether the group is {@code ACTIVE}. */
+  public boolean isActive() {
+    return groupStatus == GroupStatus.ACTIVE;
+  }
+
+  /** Replaces the name. */
+  public void rename(String name) {
+    requireActive();
+    this.name = Objects.requireNonNull(name, "name");
+  }
+
+  /**
+   * Discards the group ({@code deleteGroup}): records the {@code DISCARDED} status. The row stays
+   * for the retention period; discarded groups are outside every view and management scope.
+   *
+   * @param now time of the deletion
+   */
+  public void discard(Instant now) {
+    requireActive();
+    this.groupStatus = GroupStatus.DISCARDED;
+    this.statusChangedAt = Objects.requireNonNull(now, "now");
+  }
+
+  private void requireActive() {
+    if (!isActive()) {
+      throw new IllegalStateException("Group " + getId() + " is not active");
+    }
+  }
 }
