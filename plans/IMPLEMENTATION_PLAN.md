@@ -16,8 +16,8 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `feat/domain-schema` | [x] | [x] | [x] | [x] | #13 |
 | 2 | `feat/auth-users` | [x] | [x] | [x] | [x] | #14 |
-| 3 | `feat/org-groups-memberships` | [x] | [ ] | [ ] | [ ] | — |
-| 4 | `feat/announcements` | [ ] | [ ] | [ ] | [ ] | — |
+| 3 | `feat/org-groups-memberships` | [x] | [x] | [x] | [x] | #15 |
+| 4 | `feat/announcements` | [x] | [ ] | [ ] | [ ] | — |
 | 5 | `feat/scores-parts` | [ ] | [ ] | [ ] | [ ] | — |
 | 6 | `feat/jobs-storage-core` | [ ] | [ ] | [ ] | [ ] | — |
 | 7 | `feat/score-versions-files` | [ ] | [ ] | [ ] | [ ] | — |
