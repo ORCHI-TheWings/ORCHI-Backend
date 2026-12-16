@@ -1,8 +1,8 @@
 # ORCI 백엔드 v1 구현 계획
 
-작성일 2026-12-14. 상태: 계획이 승인됐다(독립 검토 4회, 마지막 두 번 통과). 구현은 아직 시작하지 않았다.
+작성일 2026-12-14. 2026-12-17에 AI 연동 명세 계약 2를 반영해 기능 2개(9, 10번)를 더했다. 상태: 기능 1–5를 병합했고, 기능 6부터 AI 연동을 반영한 계획으로 진행한다.
 
-이 문서는 사람이 읽기 위한 요약본이고, 저장소에 커밋해서 진행 상태를 함께 관리한다. 실행에 쓰는 원본은 `plan/orci-backend-v1.md`(plan-loop 작업 파일, `.gitignore` 대상이라 커밋하지 않음)이고, 시나리오 70개의 정확한 입력과 기대 결과는 그 파일에 있다. 두 문서가 다르면 원본이 맞다.
+이 문서는 사람이 읽기 위한 요약본이고, 저장소에 커밋해서 진행 상태를 함께 관리한다. 실행에 쓰는 원본은 `plan/orci-backend-v1.md`(plan-loop 작업 파일, `.gitignore` 대상이라 커밋하지 않음)이고, 시나리오 83개의 정확한 입력과 기대 결과는 그 파일에 있다. 두 문서가 다르면 원본이 맞다. 원본은 기능을 노드 번호(N1–N14)로 부르며, 이 문서의 9·10번이 N13·N14, 11–14번이 N9–N12다.
 
 ## 진행 상태
 
@@ -10,7 +10,7 @@
 
 - "구현"은 그 기능의 PR에 함께 커밋한다.
 - "시나리오·CI", "리뷰 승인", "병합"은 그 기능이 병합된 뒤에 확정되므로 다음 기능 브랜치의 첫 커밋으로 반영한다. 검증과 승인을 받은 커밋 뒤에 새 커밋을 얹으면 그 결과가 무효가 되기 때문이다.
-- 기능 12의 나머지 세 단계와 전체 검증은 마지막에 문서 전용 PR 하나로 반영한다.
+- 마지막 기능(14번)의 나머지 세 단계와 전체 검증은 마지막에 문서 전용 PR 하나로 반영한다.
 
 | # | 기능 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -18,25 +18,27 @@
 | 2 | `feat/auth-users` | [x] | [x] | [x] | [x] | #14 |
 | 3 | `feat/org-groups-memberships` | [x] | [x] | [x] | [x] | #15 |
 | 4 | `feat/announcements` | [x] | [x] | [x] | [x] | #16 |
-| 5 | `feat/scores-parts` | [x] | [ ] | [ ] | [ ] | — |
+| 5 | `feat/scores-parts` | [x] | [x] | [x] | [x] | #17 |
 | 6 | `feat/jobs-storage-core` | [ ] | [ ] | [ ] | [ ] | — |
 | 7 | `feat/score-versions-files` | [ ] | [ ] | [ ] | [ ] | — |
 | 8 | `feat/notation-measures-elements` | [ ] | [ ] | [ ] | [ ] | — |
-| 9 | `feat/annotations-accompaniment` | [ ] | [ ] | [ ] | [ ] | — |
-| 10 | `feat/processing-jobs-api` | [ ] | [ ] | [ ] | [ ] | — |
-| 11 | `feat/practice-sessions` | [ ] | [ ] | [ ] | [ ] | — |
-| 12 | `feat/retention-cleanup` | [ ] | [ ] | [ ] | [ ] | — |
+| 9 | `feat/recognition-result` | [ ] | [ ] | [ ] | [ ] | — |
+| 10 | `feat/ai-queue-transport` | [ ] | [ ] | [ ] | [ ] | — |
+| 11 | `feat/annotations-accompaniment` | [ ] | [ ] | [ ] | [ ] | — |
+| 12 | `feat/processing-jobs-api` | [ ] | [ ] | [ ] | [ ] | — |
+| 13 | `feat/practice-sessions` | [ ] | [ ] | [ ] | [ ] | — |
+| 14 | `feat/retention-cleanup` | [ ] | [ ] | [ ] | [ ] | — |
 
 마무리:
 
-- [ ] 병합된 `main`에서 시나리오 70개 재실행
+- [ ] 병합된 `main`에서 시나리오 83개 재실행
 - [ ] 전체 변경 최종 리뷰
 
 ## 1. 목표
 
-앱이 API 명세 v1.0의 81개 연산을 `/api/v1`에서 명세대로 쓸 수 있게 한다. AI 서버 연동은 계약이 정해지면 붙일 수 있는 지점까지만 만든다.
+앱이 API 명세 v1.0의 81개 연산을 `/api/v1`에서 명세대로 쓸 수 있게 한다. 인식 작업은 AI 연동 명세 계약 2대로 AI 서버의 큐에 보내고, 결과를 받아 마디·요소로 적재한다.
 
-기준 문서는 `docs/architecture/orci-service-design/`의 `api-spec.md`, `openapi.yaml`, `erd.mmd`(개정 18), `entities.md`(v0.17)다.
+기준 문서는 `docs/architecture/orci-service-design/`의 `api-spec.md`, `openapi.yaml`, `erd.mmd`(개정 18), `entities.md`(v0.17)와 `docs/architecture/orci-be2ai/`의 `ai-backend-spec.md`(계약 2), `ai-backend-mvp.md`다. AI 연동 명세는 ORCI-Docs 브랜치 `docs/ai-backend-integration-spec`의 커밋 `83b690f`를 기준으로 한다(`main`에 병합 전 초안).
 
 ## 2. 범위
 
@@ -45,12 +47,15 @@
 - Entity 19개와 DB 스키마
 - API 81개 전부
 - 작업(ProcessingJob) 행 생성 규칙과 상태 전이: 파일 등록 때 인식 작업, 배포 때 반주 작업, 요청 때 PDF 작업
+- AI 연동(인식만): 작업 제출과 같은 트랜잭션의 outbox, 큐 발행(릴레이), 이벤트 소비, 시도 번호에 따른 재시도 3회, 시간 초과와 잃어버린 발행을 찾는 감시, `notation.json` 검증과 마디·요소 적재
 - 악보 원본 업로드와 다운로드(presigned URL, 검증, 최종 위치로 복사)
 - 방치된 연습 세션 정리와 14일 보관 후 삭제
 
 ### 이번에 만들지 않는 것
 
-- AI 연동: 큐 발행과 소비, outbox, 메시지 형식, 재시도, 인식·반주·PDF 결과를 DB에 반영하는 처리. AI 파트 담당자와 계약을 먼저 정한 뒤 별도 계획으로 한다.
+- 반주·PDF 작업의 발행과 결과 처리. 형식이 정해지지 않아(AI 명세 §10 Q8) 두 작업은 `QUEUED`에 머문다.
+- AI 서버 쪽 구현: 워커, 큐 브로커와 리버스 프록시 배포. AI 서버 저장소에서 따로 계획한다. 이 계획은 테스트용 가짜 워커와 로컬 개발용 `compose.ai-local.yaml`만 만든다.
+- 워커 전용 MinIO 사용자 생성, 도메인·DNS·TLS 같은 배포 설정. README에 정책과 설정 키만 적는다.
 - MusicXML 파서. 앞으로는 AI 워커가 마디·요소 JSON을 내는 방향이다.
 - PDF, HEIC, 여러 장 업로드. 설정값으로만 연다. 초기값은 JPEG·PNG 1장이다.
 - AWS S3 사용. 첫 MVP는 MinIO를 쓰고 S3는 나중에 정한다.
@@ -58,25 +63,28 @@
 - 이메일 인증, 비밀번호 재설정(명세 §9, 다음 MVP)
 - 실제 배포와 인프라 구성
 
-### AI 연동 전까지의 제약
+### 워커가 배포되기 전의 제약
 
-실행 중인 서버에서는 인식 작업이 `QUEUED`에 머문다. 그래서 파일을 등록한 버전의 준비 상태가 `RECOGNIZING`에서 바뀌지 않고, 요소 편집과 연습 세션 시작이 `409 VERSION_NOT_READY`로 막힌다. 자동 테스트는 픽스처로 인식 완료 상태를 만들어 이 기능들을 검증한다. 픽스처는 나중에 결과 소비자가 쓸 것과 같은 서비스 메서드를 호출한다.
+AI 연동은 설정 `orci.ai.enabled`로 켠다(기본은 꺼짐). 꺼져 있거나 AI 서버의 인식 워커가 아직 없으면 인식 작업이 `QUEUED`에 머문다. 그래서 파일을 등록한 버전의 준비 상태가 `RECOGNIZING`에서 바뀌지 않고, 요소 편집과 연습 세션 시작이 `409 VERSION_NOT_READY`로 막힌다. 자동 테스트는 픽스처(기능 8)와 가짜 워커(기능 10)로 인식 완료 상태를 만든다. 둘 다 실제 결과 소비와 같은 서비스 메서드를 호출한다.
 
 ## 3. 확정한 결정
 
 | 항목 | 결정 | 근거 |
 | --- | --- | --- |
 | 구현 순서 | Entity와 스키마를 먼저, 그 뒤에 API와 서버 기능 | 요청 |
-| AI 기능 | 별도 AI 서버가 맡고, 백엔드는 연동 지점에서 멈춤 | decision-log DL-0004 |
+| AI 기능 | 별도 AI 서버가 맡는다. 처음에는 연동 지점에서 멈췄다가 2026-12-17에 AI 연동 명세 계약 2를 반영했다 | decision-log DL-0004, 사용자 요청 |
+| AI 연동 기능 위치 | 인식 결과 적재와 AI 큐 연동을 마디·요소 기능(8) 바로 뒤에 둔다 | 사용자 확인 |
+| 파트 수 불일치 | 인식한 파트 수와 악보의 파트 수가 다르면 아무것도 넣지 않고 `result_invalid`로 끝낸다 | 사용자 확인 (AI 명세 §10 Q3) |
+| SQS 클라이언트 | AWS SDK for Java v2의 `SqsClient`를 직접 쓰고 발행·소비 루프를 앱 안에 만든다 | decision-log DL-0005 |
 | 기존 인증 코드 | `/api/auth/*`, `/api/me`, Long id를 명세로 완전히 교체하고 옛 경로 삭제 | 사용자 확인 |
 | 스키마와 테스트 DB | Flyway, Testcontainers PostgreSQL. H2 제거 | decision-log DL-0001 |
 | 쓰기 직렬화 | Score 행 비관적 잠금(`SELECT … FOR UPDATE`) | decision-log DL-0002 |
 | Object Storage | MinIO를 백엔드와 같은 compose로 배포. 테스트도 MinIO 컨테이너 | decision-log DL-0003 |
 | 기존 DB | 신규 DB만 지원. 로컬 개발 DB는 지우고 새로 만듦 | 사용자 확인 |
 | 보관 삭제와 세션 정리 | 이번 계획의 마지막 기능으로 포함 | 사용자 확인 |
-| 병합 조건 | 로컬 리뷰어 에이전트 승인과 CI 통과. 이 12개 PR에는 사람 승인 규칙을 적용하지 않음 | 사용자 확인 |
+| 병합 조건 | 로컬 리뷰어 에이전트 승인과 CI 통과. 이 14개 PR에는 사람 승인 규칙을 적용하지 않음 | 사용자 확인 |
 
-Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO 컨테이너를 띄운다.
+Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO 컨테이너를, 기능 10부터는 ElasticMQ 컨테이너도 띄운다.
 
 ## 4. 구조
 
@@ -89,10 +97,10 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | `account` | User, RefreshToken, 인증·사용자 API |
 | `org` | PartGroup, Membership, Announcement, 권한 판정 |
 | `score` | Instrument, Score, ScorePart, ScoreVersion, ScoreFile, 작업 API |
-| `notation` | Measure, MusicElement, Annotation, AccompanimentPart |
+| `notation` | Measure, MusicElement, Annotation, AccompanimentPart, 인식 결과 적재 |
 | `practice` | PracticeSession, PracticeRun, ComprehensiveFeedback, PracticeReport |
-| `jobs` | ProcessingJob, 작업 서비스, 결과 핸들러 계약, 디스패처 포트 |
-| `infra` | MinIO(S3 호환) 저장소 어댑터 |
+| `jobs` | ProcessingJob, 작업 서비스(이벤트 판정, 재시도, 감시), outbox, 결과 핸들러 계약, 큐 발행·소비 |
+| `infra` | MinIO(S3 호환) 저장소 어댑터, SQS 큐 어댑터 |
 | `ops` | 스케줄러 |
 
 의존은 한 방향이다: `common` ← `security` ← `account` ← `org` ← `score` ← `notation` ← `practice`. `jobs`는 `common`만 안다. 반대 방향 호출은 SPI로 한다. 이 방향은 ArchUnit 테스트로 검사한다.
@@ -108,7 +116,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 
 ## 5. 기능 순서
 
-기능 12개를 번호 순서로 하나씩 구현하고 병합한다. 앞 기능이 병합돼야 다음 기능을 시작한다.
+기능 14개를 번호 순서로 하나씩 구현하고 병합한다. 앞 기능이 병합돼야 다음 기능을 시작한다.
 
 | # | 브랜치 | 내용 | API 수 |
 | --- | --- | --- | --- |
@@ -117,13 +125,15 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | 3 | `feat/org-groups-memberships` | 악단·하위 그룹, 소속 추가·이동·제외·탈퇴, LEADER 지정, 그룹 삭제 | 14 |
 | 4 | `feat/announcements` | 공지 작성·조회·삭제, 내 공지 모아 보기 | 5 |
 | 5 | `feat/scores-parts` | 악기 목록, 악보, 파트, 홈 악보 목록 | 11 |
-| 6 | `feat/jobs-storage-core` | 작업 모듈, MinIO 저장소 어댑터, 앱 Dockerfile과 compose | 0 |
+| 6 | `feat/jobs-storage-core` | 작업 모듈(시도 번호, 이벤트 판정, 재시도, 감시, outbox), MinIO 저장소 어댑터, 앱 Dockerfile과 compose | 0 |
 | 7 | `feat/score-versions-files` | 버전 생성·파생·배포·폐기, 업로드 URL, 파일 등록, 준비 상태 | 11 |
 | 8 | `feat/notation-measures-elements` | 마디·요소 조회, 기호 추가·정정·삭제, 마디 제외, 파생 복사 | 9 |
-| 9 | `feat/annotations-accompaniment` | 필기, 배포 때 개인 필기 이월, 반주 조회 | 7 |
-| 10 | `feat/processing-jobs-api` | 작업 조회, PDF 작업 요청과 재사용 | 3 |
-| 11 | `feat/practice-sessions` | 세션·회차·피드백·리포트, 연습시간 통계 | 12 |
-| 12 | `feat/retention-cleanup` | 방치 세션 정리, 14일 보관 삭제, 81개 연산 계약 검사 | 0 |
+| 9 | `feat/recognition-result` | `notation.json` 검증, 마디·요소 적재, 실패한 시도의 결과 정리 | 0 |
+| 10 | `feat/ai-queue-transport` | 큐 발행(릴레이), 이벤트 소비, 감시 스케줄, ElasticMQ 테스트와 로컬 compose, 가짜 워커 | 0 |
+| 11 | `feat/annotations-accompaniment` | 필기, 배포 때 개인 필기 이월, 반주 조회 | 7 |
+| 12 | `feat/processing-jobs-api` | 작업 조회, PDF 작업 요청과 재사용 | 3 |
+| 13 | `feat/practice-sessions` | 세션·회차·피드백·리포트, 연습시간 통계 | 12 |
+| 14 | `feat/retention-cleanup` | 방치 세션 정리, 14일 보관 삭제(인식 결과는 작업 접두사째), 81개 연산 계약 검사 | 0 |
 
 합계 81개다.
 
@@ -137,11 +147,11 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 6. 시나리오 전부 통과, CI 통과, 리뷰 승인이 같은 커밋에 모두 있고 해결되지 않은 리뷰 대화가 없으면 squash 병합한다.
 7. 실패나 리뷰 지적이 있으면 병합하지 않는다. 같은 브랜치에서 고쳐 같은 PR에 푸시하고 4번부터 다시 한다. 새 커밋이 생기면 이전 테스트 결과와 승인은 무효다.
 
-12개가 모두 병합되면 `main`에서 시나리오 70개를 다시 실행하고 전체 변경을 한 번 더 리뷰한다.
+14개가 모두 병합되면 `main`에서 시나리오 83개를 다시 실행하고 전체 변경을 한 번 더 리뷰한다.
 
 ## 7. 검증 방법
 
-시나리오는 70개다. 각 시나리오는 이름이 정해진 통합 테스트 메서드 하나로 검증한다. 테스트는 실제 PostgreSQL과 MinIO 컨테이너에서 돌고, 파일 업로드와 다운로드는 발급받은 URL에 실제 HTTP 요청을 보내 바이트가 같은지 확인한다.
+시나리오는 83개다. 각 시나리오는 이름이 정해진 통합 테스트 메서드 하나로 검증한다. 테스트는 실제 PostgreSQL과 MinIO 컨테이너에서 돌고, 파일 업로드와 다운로드는 발급받은 URL에 실제 HTTP 요청을 보내 바이트가 같은지 확인한다. AI 큐 테스트는 ElasticMQ 컨테이너와 명세의 인식 워커 순서를 따르는 가짜 워커를 쓴다.
 
 기능별로 확인하는 것을 간추리면 다음과 같다.
 
@@ -152,15 +162,17 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | 3 | LEADER 후임 지정 선행, 1인 그룹 삭제, 관리 범위 밖 이동 거부, 트리 밖 사용자에게 404 |
 | 4 | LEADER만 작성, 내 그룹과 상위 그룹 공지만 모아 보기, 작성자와 관리자만 삭제 |
 | 5 | 관리자만 악보 생성, 홈 목록의 열람 범위, 수정 가능한 필드 제한 |
-| 6 | 작업 결과 한 번만 적용, PDF 작업 재사용 판정, presigned URL 왕복과 조건 불일치 거부 |
+| 6 | 작업 결과 한 번만 적용, PDF 작업 재사용 판정, presigned URL 왕복과 조건 불일치 거부, 인식 작업만 outbox 행, 시도 번호에 따른 이벤트 판정, 재시도 3회, 감시의 시간 초과·재발행 |
 | 7 | 초안 1개, 기준 버전 검사, 업로드 제한, 파일 등록 검증과 인식 작업 1회 생성, 배포 경합, 폐기 권한 |
 | 8 | 인식 전 편집 거부, 기호만 추가·삭제, 파생 복사, 불확실 요소 수 |
-| 9 | 공유·개인 필기의 버전 상태 규칙, 내 개인 필기만 조회, 배포 때 이월과 분리 표시 |
-| 10 | PDF 작업 버전당 1개, 완료 작업의 다운로드 URL, 열람 범위 |
-| 11 | 준비된 활성 버전에서만 시작, 세션·회차 멱등, 시각 검사, 인정 시간과 리포트, 본인만 열람 |
-| 12 | 12시간 지난 세션 중단 처리, 14일 지난 자료 삭제와 두 층 보관 규칙, 81개 연산 일치 |
+| 9 | 정상 결과의 마디·요소 적재와 준비 상태, 검증 실패 9가지의 `result_invalid`, 끝난 작업의 실패 시도 결과 삭제 |
+| 10 | 경로별 큐와 `JobRequest` 형식, 재시도 지연, 큐 장애 때 outbox 유지, 처리 성공 뒤에만 이벤트 삭제, 파일 등록부터 가짜 워커 결과까지 한 줄기, 연동을 끈 상태 |
+| 11 | 공유·개인 필기의 버전 상태 규칙, 내 개인 필기만 조회, 배포 때 이월과 분리 표시 |
+| 12 | PDF 작업 버전당 1개, 완료 작업의 다운로드 URL, 열람 범위 |
+| 13 | 준비된 활성 버전에서만 시작, 세션·회차 멱등, 시각 검사, 인정 시간과 리포트, 본인만 열람 |
+| 14 | 12시간 지난 세션 중단 처리, 14일 지난 자료 삭제와 두 층 보관 규칙, 인식 결과 접두사 삭제, 81개 연산 일치 |
 
-끝으로 `docker compose up -d --build`로 PostgreSQL, MinIO, 앱을 함께 띄우고 회원가입부터 파일 업로드·다운로드까지 curl로 한 번 실제로 돈다.
+끝으로 `docker compose up -d --build`로 PostgreSQL, MinIO, 앱을 함께 띄우고 회원가입부터 파일 업로드·다운로드까지 curl로 한 번 실제로 돈다. `compose.ai-local.yaml`을 더해 ElasticMQ와 함께 띄우면, 파일 등록 뒤 인식 큐에 요청 메시지 1개가 들어갔는지도 curl로 확인한다.
 
 ## 8. 명세에 없어 이 계획이 정한 값
 
@@ -179,6 +191,12 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG9 | 리포트 payload v1 형식(평가한 마디, 항목별 판정 수, 문제 구간)을 백엔드가 정한다 |
 | SG10 | 계약 테스트는 저장소에 넣어 둔 `openapi.yaml` 사본을 읽는다. CI는 서브모듈을 받지 않는다 |
 | SG11 | 로그아웃에 남의 토큰이나 모르는 토큰을 보내면 아무 일 없이 `204` |
+| SG13 | 인식한 파트 수와 악보의 파트 수가 다르면 `result_invalid` |
+| SG14 | 읽을 수 없는 이벤트와 DB에 없는 작업의 이벤트는 로그를 남기고 지운다 |
+| SG15 | 재시도 지연은 outbox 행에 남기고 SQS `DelaySeconds`로 보낸다 |
+| SG16 | 실패한 시도의 결과는 작업이 끝난 뒤 지운다. 지우지 못한 것은 보관 삭제가 작업 접두사째 지운다 |
+| SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
+| SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 
 ## 9. 알아 둘 위험
 
@@ -189,13 +207,17 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 - 리뷰어 에이전트의 승인은 GitHub 승인 기록이 아니라 PR 댓글로 남는다.
 - 기능은 번호 순서로만 병합된다. 한 기능의 리뷰가 길어지면 뒤 기능이 기다린다.
 - `docs/backend/auth-contract.md`는 기능 2가 병합되면 내용이 틀려진다. 그때 지우거나 새 계약으로 바꾼다.
+- AI 연동 명세는 ORCI-Docs `83b690f`로 고정했지만 AI 파트와 합의하기 전이다. `notation.json` 형식이 바뀌면 기능 9가 바뀐다.
+- ElasticMQ는 메시지를 메모리에만 둔다. 브로커가 재시작하면 대기 중인 요청이 사라지고, 감시가 30분 뒤 다시 발행한다.
+- 큐 연결은 백엔드 서버 IP 허용 목록에 기댄다. 배포 전에 백엔드 서버 IP를 고정해야 한다.
 
-## 10. AI 팀과 정할 것
+## 10. AI 연동에서 아직 정하지 않은 것
 
-이번 계획을 막지는 않는다. 다음 계획의 입력이다.
+이번 계획을 막지는 않는다. 정해지면 계획의 `## Changes`로 반영한다. 번호는 AI 연동 명세 §10의 번호다.
 
-- 인식 결과 형식: 마디·요소 JSON, 버전 간 대응키(`stableKey`), 파트 구분, 요소별 불확실 표시
-- 재시도 주체: SQS 재전달인지 백엔드인지, 시도 횟수를 누가 세는지
-- 워커 버전과 처리 시작 시점을 워커가 알려 주는지
-- PDF, HEIC, 여러 장 입력 지원 시점
-- 반주 생성과 PDF 내보내기의 입력과 결과 형식
+- Q1 파이프라인이 요소별 위치와 신뢰도를 낼 수 있는지. 그전에는 원본 좌표가 null이고 불확실 표시는 박자 검사로만 나온다
+- Q2 불확실(`UNCERTAIN`) 기준값
+- Q6 인식 시간 한도 T. 그전에는 10분
+- Q7·Q8 PDF·HEIC·여러 장 입력 시점, 반주·PDF 작업의 입력과 결과 형식
+- Q13 경로(복원 거침·바로)를 누가 고르는지. 그전에는 설정 하나, 기본은 바로 경로
+- Q16·Q17 도메인 이름과 백엔드 서버의 고정 IP
