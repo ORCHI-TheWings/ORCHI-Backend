@@ -1,0 +1,12 @@
+.git
+.github
+.gradle
+.env
+build
+docs
+plan
+plans
+*.md
+compose*.yaml
+Dockerfile
+.dockerignore

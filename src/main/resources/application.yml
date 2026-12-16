@@ -21,6 +21,22 @@ orci:
     secret: ${JWT_SECRET:}
     access-ttl: ${JWT_ACCESS_TTL:15m}
     refresh-ttl: ${JWT_REFRESH_TTL:30d}
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:http://localhost:9000}
+    region: ${STORAGE_REGION:us-east-1}
+    bucket: ${STORAGE_BUCKET:orci}
+    # Required, no default: the application does not start without STORAGE_ACCESS_KEY and
+    # STORAGE_SECRET_KEY. Local runs take them from .env (see .env.example).
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
+    url-ttl: ${STORAGE_URL_TTL:10m}
+  jobs:
+    max-attempts: ${JOBS_MAX_ATTEMPTS:3}
+    retry-delays: ${JOBS_RETRY_DELAYS:30s,120s}
+    recognition-timeout: ${JOBS_RECOGNITION_TIMEOUT:10m}
+    dispatch-wait-limit: ${JOBS_DISPATCH_WAIT_LIMIT:30m}
+    dispatch-types: ${JOBS_DISPATCH_TYPES:RECOGNITION}
 
 springdoc:
   api-docs:
