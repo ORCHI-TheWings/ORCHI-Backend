@@ -25,8 +25,8 @@ services:
     image: pgsty/silo:RELEASE.2026-09-16T00-00-00Z
     command: ["server", "--console-address", ":9001", "/data"]
     environment:
-      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-orci}
-      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:-orci-local-secret}
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY in .env}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY in .env}
     ports:
       - "127.0.0.1:${STORAGE_PORT:-9000}:9000"
       - "127.0.0.1:${STORAGE_CONSOLE_PORT:-9001}:9001"
@@ -58,8 +58,8 @@ services:
       STORAGE_PUBLIC_ENDPOINT: ${STORAGE_PUBLIC_ENDPOINT:-http://localhost:9000}
       STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-orci}
-      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-orci}
-      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-orci-local-secret}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY in .env}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY in .env}
       STORAGE_URL_TTL: ${STORAGE_URL_TTL:-10m}
 
 volumes:

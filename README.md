@@ -28,9 +28,9 @@
 ### 1) 로컬 JVM(`bootRun`)으로 실행
 
 ```bash
-cp .env.example .env                    # 처음 한 번. 로컬 개발용 JWT_SECRET과 저장소 기본값이 들어 있습니다
+cp .env.example .env                    # 처음 한 번. 로컬 개발용 JWT_SECRET·STORAGE_ACCESS_KEY·STORAGE_SECRET_KEY가 들어 있습니다
 docker compose up -d postgres minio     # PostgreSQL 17 (localhost:5432) + MinIO (localhost:9000, 콘솔 9001)
-set -a; source .env; set +a             # 앱에 .env 값을 넘깁니다. JWT_SECRET이 없으면 앱이 시작하지 않습니다
+set -a; source .env; set +a             # 앱에 .env 값을 넘깁니다. JWT_SECRET과 저장소 자격 증명이 없으면 시작하지 않습니다
 ./gradlew bootRun                       # http://localhost:8080 — 시작할 때 Flyway 적용 및 저장소 버킷 확인
 ```
 
@@ -62,7 +62,7 @@ curl -s localhost:8080/actuator/health    # "status":"UP"
 
 Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainers가 Docker를 찾도록 `DOCKER_HOST`를 지정합니다. 예: `export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`.
 
-테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선합니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL·MinIO 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증, 버킷 자동 생성), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
+테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키와 저장소 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선하며, 통합 테스트는 MinIO 컨테이너 자격 증명으로 덮어씁니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL·MinIO 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증, 버킷 자동 생성), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
 
 ## 엔드포인트
 
@@ -104,7 +104,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `STORAGE_PUBLIC_ENDPOINT` | `orci.storage.public-endpoint` | `http://localhost:9000` | presigned URL 서명에 쓰는 클라이언트 접근 주소 (배포에서는 외부 저장소 주소) |
 | `STORAGE_REGION` | `orci.storage.region` | `us-east-1` | S3 서명 리전 |
 | `STORAGE_BUCKET` | `orci.storage.bucket` | `orci` | 객체 저장소 버킷 이름 (시작 시 없으면 자동 생성) |
-| `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` | `orci.storage.access-key` / `secret-key` | `orci` / `orci-local-secret` | 저장소 자격 증명 (`compose.yaml`의 `minio`와 같은 개발 기본값) |
+| `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` | `orci.storage.access-key` / `secret-key` | 없음 (**필수**) | MinIO와 백엔드가 쓰는 저장소 자격 증명. 없거나 비면 앱과 `compose.yaml`이 시작하지 않습니다. 로컬 개발 값은 `.env.example`에 있고, 공유·배포 환경은 따로 만듭니다 |
 | `STORAGE_URL_TTL` | `orci.storage.url-ttl` | `10m` | presigned URL 기본 유효 시간 |
 | `JOBS_MAX_ATTEMPTS` | `orci.jobs.max-attempts` | `3` | 재시도 가능한 작업 실패의 최대 시도 횟수 |
 | `JOBS_RETRY_DELAYS` | `orci.jobs.retry-delays` | `30s,120s` | 2·3번째 시도 재발행 지연 시간 |

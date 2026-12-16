@@ -259,40 +259,79 @@ class JobEventAndPropertiesTest {
   }
 
   @Test
-  void jobsPropertiesRequiresRetryDelaysStrictlyLessThanDispatchWaitLimit() {
-    propertiesRunner
-        .withPropertyValues(
-            "orci.jobs.max-attempts=3",
-            "orci.jobs.retry-delays=30s,30m",
-            "orci.jobs.dispatch-wait-limit=30m")
-        .run(
-            context -> {
-              assertThat(context).hasFailed();
-              assertThat(context.getStartupFailure())
-                  .rootCause()
-                  .isInstanceOf(BindValidationException.class)
-                  .hasMessageContaining("dispatchWaitLimit");
-            });
-
-    propertiesRunner
-        .withPropertyValues(
-            "orci.jobs.max-attempts=3",
-            "orci.jobs.retry-delays=30s,31m",
-            "orci.jobs.dispatch-wait-limit=30m")
-        .run(
-            context -> {
-              assertThat(context).hasFailed();
-              assertThat(context.getStartupFailure())
-                  .rootCause()
-                  .isInstanceOf(BindValidationException.class)
-                  .hasMessageContaining("dispatchWaitLimit");
-            });
-
+  void jobsPropertiesEnforcesSqsRetryDelayLimitAndDispatchWaitMargin() {
+    // 1799s exceeds both SQS 900s limit and the 1m margin below 30m dispatchWaitLimit -> fails.
     propertiesRunner
         .withPropertyValues(
             "orci.jobs.max-attempts=3",
             "orci.jobs.retry-delays=30s,1799s",
             "orci.jobs.dispatch-wait-limit=30m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    // 901s exceeds SQS 900s DelaySeconds limit even with 30m dispatchWaitLimit -> fails.
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,901s",
+            "orci.jobs.dispatch-wait-limit=30m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("900s");
+            });
+
+    // Negative retry delay -> fails.
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=-1s",
+            "orci.jobs.dispatch-wait-limit=30m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("900s");
+            });
+
+    // 241s is within 900s but less than 1m shorter than 5m (300s) dispatchWaitLimit -> fails.
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,241s",
+            "orci.jobs.dispatch-wait-limit=5m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("dispatchWaitLimit");
+            });
+
+    // Valid: 900s with 30m dispatchWaitLimit and 240s with 5m dispatchWaitLimit.
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,900s",
+            "orci.jobs.dispatch-wait-limit=30m")
+        .run(context -> assertThat(context).hasNotFailed());
+
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,240s",
+            "orci.jobs.dispatch-wait-limit=5m")
         .run(context -> assertThat(context).hasNotFailed());
   }
 

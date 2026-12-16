@@ -4,3 +4,7 @@ orci:
   jwt:
     # Known test key; the main configuration has no default and requires JWT_SECRET.
     secret: test-only-orci-jwt-secret-not-for-deployment
+  storage:
+    # Test-only defaults; IntegrationTestBase overrides these with the MinIO test container.
+    access-key: test-only-storage-access-key
+    secret-key: test-only-storage-secret-key
