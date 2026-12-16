@@ -12,6 +12,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.test.context.DynamicPropertyRegistrar;
+import org.testcontainers.containers.MinIOContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -19,9 +21,9 @@ import org.testcontainers.utility.DockerImageName;
  * Base class of integration tests.
  *
  * <p>Starts the whole application against a PostgreSQL 17 container (schema created by the Flyway
- * migrations and validated by Hibernate), with MockMvc and a fixed {@link Clock} at {@link #NOW}.
- * All subclasses share one Spring context and therefore one database; tests create the data they
- * need with fresh identifiers.
+ * migrations and validated by Hibernate) and a MinIO S3-compatible container, with MockMvc and a
+ * fixed {@link Clock} at {@link #NOW}. All subclasses share one Spring context and therefore one
+ * database and bucket; tests create the data they need with fresh identifiers.
  */
 @SpringBootTest(
     properties =
@@ -34,8 +36,11 @@ public abstract class IntegrationTestBase {
   /** The instant returned by the application {@link Clock} in tests. */
   public static final Instant NOW = Instant.parse("2026-11-05T09:00:00Z");
 
+  /** S3-compatible MinIO container image shared with {@code compose.yaml}. */
+  public static final String MINIO_IMAGE = "pgsty/silo:RELEASE.2026-09-16T00-00-00Z";
+
   /**
-   * Test infrastructure: the database container and the fixed clock.
+   * Test infrastructure: the database container, the MinIO container and the fixed clock.
    *
    * <p>Imported explicitly rather than annotated as a nested {@code @TestConfiguration}, so Spring
    * does not also detect it as a default configuration class of every subclass.
@@ -47,6 +52,24 @@ public abstract class IntegrationTestBase {
     @ServiceConnection
     public PostgreSQLContainer postgres() {
       return new PostgreSQLContainer(DockerImageName.parse("postgres:17"));
+    }
+
+    /** MinIO container backed by the pinned {@value #MINIO_IMAGE} image. */
+    @Bean
+    public MinIOContainer minio() {
+      return new MinIOContainer(
+          DockerImageName.parse(MINIO_IMAGE).asCompatibleSubstituteFor("minio/minio"));
+    }
+
+    /** Points {@code orci.storage.*} at the running MinIO test container. */
+    @Bean
+    public DynamicPropertyRegistrar storageProperties(MinIOContainer minio) {
+      return registry -> {
+        registry.add("orci.storage.endpoint", minio::getS3URL);
+        registry.add("orci.storage.public-endpoint", minio::getS3URL);
+        registry.add("orci.storage.access-key", minio::getUserName);
+        registry.add("orci.storage.secret-key", minio::getPassword);
+      };
     }
 
     /** Fixed clock that replaces the application clock. */

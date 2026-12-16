@@ -8,7 +8,8 @@
 | --- | --- |
 | 런타임 | Spring Boot 4.1, Java 21, Gradle 8.14 (Groovy DSL), 패키지 `com.thewings.orci` |
 | 데이터 | PostgreSQL 17, Spring Data JPA(Hibernate). 스키마는 Flyway 마이그레이션(`src/main/resources/db/migration`)이 만들고 Hibernate는 검사만 합니다(`ddl-auto: validate`) |
-| 테스트 | JUnit 5, Testcontainers(PostgreSQL 17), ArchUnit |
+| 객체 저장소 | MinIO 호환 S3 서버(`pgsty/silo:RELEASE.2026-09-16T00-00-00Z`), AWS SDK for Java v2(`software.amazon.awssdk:s3`, path-style). 앱 시작 시 버킷이 없으면 자동 생성합니다 |
+| 테스트 | JUnit 5, Testcontainers(PostgreSQL 17, MinIO), ArchUnit |
 | 인증 | Spring Security(stateless). access 토큰은 HS256 JWT(jjwt), refresh 토큰은 DB에 해시로 저장하는 불투명 토큰이며 쓸 때마다 교체됩니다. 비밀번호는 BCrypt |
 | API 문서 | springdoc OpenAPI: `/v3/api-docs`, `/swagger-ui.html` |
 | 오류 응답 | 모든 4xx/5xx는 RFC 9457 `application/problem+json`. 도메인 거부 사유는 확장 필드 `code` |
@@ -24,12 +25,23 @@
 
 모든 명령은 저장소 루트에서 실행합니다.
 
+### 1) 로컬 JVM(`bootRun`)으로 실행
+
 ```bash
-cp .env.example .env            # 처음 한 번. 로컬 개발용 JWT_SECRET이 들어 있습니다
-docker compose up -d            # PostgreSQL 17 (localhost:5432, DB/사용자/비밀번호 orci)
-set -a; source .env; set +a     # 앱에 .env 값을 넘깁니다. JWT_SECRET이 없으면 앱이 시작하지 않습니다
-./gradlew bootRun               # http://localhost:8080 — 시작할 때 Flyway가 마이그레이션을 적용합니다
+cp .env.example .env                    # 처음 한 번. 로컬 개발용 JWT_SECRET과 저장소 기본값이 들어 있습니다
+docker compose up -d postgres minio     # PostgreSQL 17 (localhost:5432) + MinIO (localhost:9000, 콘솔 9001)
+set -a; source .env; set +a             # 앱에 .env 값을 넘깁니다. JWT_SECRET이 없으면 앱이 시작하지 않습니다
+./gradlew bootRun                       # http://localhost:8080 — 시작할 때 Flyway 적용 및 저장소 버킷 확인
 ```
+
+### 2) Docker Compose로 앱까지 함께 실행
+
+```bash
+cp .env.example .env                    # 처음 한 번
+docker compose up -d --build            # PostgreSQL 17 + MinIO + app (localhost:8080)
+```
+
+`compose.yaml`의 `app` 서비스는 내부 주소 `http://minio:9000`(`STORAGE_ENDPOINT`)으로 MinIO에 접속하고, presigned URL은 클라이언트가 닿을 수 있는 `STORAGE_PUBLIC_ENDPOINT`(기본 `http://localhost:9000`, 배포 환경에서는 `https://storage.<도메인>`)로 서명합니다.
 
 확인:
 
@@ -42,7 +54,7 @@ curl -s localhost:8080/actuator/health    # "status":"UP"
 ## 자주 쓰는 명령
 
 ```bash
-./gradlew test                                           # 테스트 (Docker 필요: Testcontainers가 postgres:17을 띄웁니다)
+./gradlew test                                           # 테스트 (Docker 필요: Testcontainers가 postgres:17과 MinIO를 띄웁니다)
 ./gradlew spotlessApply                                  # 포맷 자동 정리
 ./gradlew spotlessCheck checkstyleMain checkstyleTest    # CI be-lint와 같은 검사
 ./gradlew build                                          # 컴파일 + 린트 + 테스트 + jar 생성
@@ -50,7 +62,7 @@ curl -s localhost:8080/actuator/health    # "status":"UP"
 
 Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainers가 Docker를 찾도록 `DOCKER_HOST`를 지정합니다. 예: `export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`.
 
-테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선합니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
+테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선합니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL·MinIO 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증, 버킷 자동 생성), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
 
 ## 엔드포인트
 
@@ -88,6 +100,17 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `JWT_SECRET` | `orci.jwt.secret` | 없음 (**필수**) | access 토큰의 HMAC 키, UTF-8 32바이트 이상. 없거나 비었거나 짧으면 앱이 시작하지 않습니다. 로컬 개발 값은 `.env.example`에 있고, 공유·배포 환경은 따로 만듭니다(예: `openssl rand -base64 48`) |
 | `JWT_ACCESS_TTL` | `orci.jwt.access-ttl` | `15m` | access 토큰 만료 시간 (`Duration` 형식: `15m`, `1h` 등) |
 | `JWT_REFRESH_TTL` | `orci.jwt.refresh-ttl` | `30d` | refresh 토큰 만료 시간 |
+| `STORAGE_ENDPOINT` | `orci.storage.endpoint` | `http://localhost:9000` | 백엔드가 S3 API로 직접 붙는 주소 (`compose.yaml`의 `app`은 `http://minio:9000`) |
+| `STORAGE_PUBLIC_ENDPOINT` | `orci.storage.public-endpoint` | `http://localhost:9000` | presigned URL 서명에 쓰는 클라이언트 접근 주소 (배포에서는 외부 저장소 주소) |
+| `STORAGE_REGION` | `orci.storage.region` | `us-east-1` | S3 서명 리전 |
+| `STORAGE_BUCKET` | `orci.storage.bucket` | `orci` | 객체 저장소 버킷 이름 (시작 시 없으면 자동 생성) |
+| `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` | `orci.storage.access-key` / `secret-key` | `orci` / `orci-local-secret` | 저장소 자격 증명 (`compose.yaml`의 `minio`와 같은 개발 기본값) |
+| `STORAGE_URL_TTL` | `orci.storage.url-ttl` | `10m` | presigned URL 기본 유효 시간 |
+| `JOBS_MAX_ATTEMPTS` | `orci.jobs.max-attempts` | `3` | 재시도 가능한 작업 실패의 최대 시도 횟수 |
+| `JOBS_RETRY_DELAYS` | `orci.jobs.retry-delays` | `30s,120s` | 2·3번째 시도 재발행 지연 시간 |
+| `JOBS_RECOGNITION_TIMEOUT` | `orci.jobs.recognition-timeout` | `10m` | `RUNNING` 작업 감시 시간 한도 |
+| `JOBS_DISPATCH_WAIT_LIMIT` | `orci.jobs.dispatch-wait-limit` | `30m` | `QUEUED` 발행 뒤 재발행 대기 한도 |
+| `JOBS_DISPATCH_TYPES` | `orci.jobs.dispatch-types` | `RECOGNITION` | outbox 행을 남기고 감시할 작업 유형 목록 |
 
 예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간은 필요할 때 `.env`에 더합니다.
 
@@ -100,23 +123,26 @@ build.gradle, settings.gradle            Gradle 빌드 설정 (Groovy DSL)
 gradlew, gradlew.bat, gradle/wrapper/    Gradle 래퍼 8.14.3
 config/checkstyle/                       google_checks.xml, checkstyle-suppressions.xml
 .github/                                 CI 워크플로(be-ci.yml, pr-title.yml), dependabot.yml, PR 템플릿
-compose.yaml                             로컬 PostgreSQL 17
+compose.yaml                             로컬·배포 PostgreSQL 17, MinIO, app 서비스
+Dockerfile, .dockerignore                백엔드 컨테이너 이미지 빌드
 .env.example                             환경 변수 예시
 docs/                                    ORCI-Docs 서브모듈 (공통 문서, API 명세·ERD)
 src/main/java/com/thewings/orci/
 ├── OrciApplication.java
 ├── common/    id(Ids·UuidV7·UuidEntity), time(Clock 빈), json(JsonPayloads),
 │              error(ApiErrorCode·DomainException·GlobalExceptionHandler), page(PageMeta·PageParams),
-│              web(ApiPaths·OpenApiConfig·요청 시각 JSON 규칙·검증 애너테이션)
+│              web(ApiPaths·OpenApiConfig·요청 시각 JSON 규칙·검증 애너테이션),
+│              storage(ObjectStore 포트), retention(PurgeStep SPI)
 ├── security/  SecurityConfig, access 토큰(AccessTokenService·AccessTokenFilter), AuthenticatedUser
 ├── account/   User, RefreshToken, 인증·사용자 연산(AuthController·UserController), spi(LeaderDirectory·WithdrawalHook)
 ├── org/       PartGroup, Membership, Announcement (조직)
 ├── score/     Instrument, Score, ScorePart, ScoreVersion, ScoreFile (악보·파트·버전)
 ├── notation/  Measure, MusicElement, Annotation, AccompanimentPart (마디·요소·필기·반주)
 ├── practice/  PracticeSession, PracticeRun, ComprehensiveFeedback, PracticeReport (연습·결과)
-└── jobs/      ProcessingJob (비동기 작업)
+├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler (비동기 작업·outbox·감시)
+└── infra/s3/  S3ObjectStore, StorageProperties, S3StorageConfig (MinIO/S3 어댑터)
 src/main/resources/application.yml       설정
-src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql: 테이블·제약·인덱스·악기 시드)
+src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql)
 src/test/java/com/thewings/orci/
 ├── support/       IntegrationTestBase, AuthFixtures
 ├── schema/        스키마·시작 검사 (AT-01~AT-05)

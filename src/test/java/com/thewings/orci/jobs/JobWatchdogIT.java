@@ -1,0 +1,191 @@
+package com.thewings.orci.jobs;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.thewings.orci.common.id.Ids;
+import com.thewings.orci.support.AuthFixtures;
+import com.thewings.orci.support.AuthFixtures.Account;
+import com.thewings.orci.support.IntegrationTestBase;
+import com.thewings.orci.support.OrgFixtures;
+import com.thewings.orci.support.ScoreFixtures;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
+
+/** AT-74: watchdog sweep times out stale RUNNING jobs and redispatches lost QUEUED requests. */
+class JobWatchdogIT extends IntegrationTestBase {
+
+  @Autowired JobService jobService;
+  @Autowired JdbcTemplate jdbc;
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper json;
+
+  private AuthFixtures auth;
+  private OrgFixtures org;
+  private ScoreFixtures scores;
+
+  @BeforeEach
+  void setUp() {
+    auth = new AuthFixtures(mvc, json);
+    org = new OrgFixtures(mvc, json);
+    scores = new ScoreFixtures(mvc, json);
+  }
+
+  /** AT-74: sweep handles timed-out RUNNING jobs and stale published QUEUED jobs idempotently. */
+  @Test
+  void sweepTimesOutRunningAndRedispatchesLostRequests() {
+    Account leader = auth.newAccount("at74-leader");
+    Instant now = NOW;
+
+    // R1: RUNNING, attempt 1, startedAt T-11m -> timed out, requeued with attempt 1, outbox (2,
+    // 30s).
+    UUID r1 = createRunningJob(leader, 1, now.minus(Duration.ofMinutes(11)));
+    // R2: RUNNING, attempt 1, startedAt T-9m -> untouched.
+    UUID r2 = createRunningJob(leader, 1, now.minus(Duration.ofMinutes(9)));
+    // R3: RUNNING, attempt 3, startedAt T-11m -> timed out at max attempts -> FAILED timeout.
+    UUID r3 = createRunningJob(leader, 3, now.minus(Duration.ofMinutes(11)));
+
+    // Q1: QUEUED, attempt 0, outbox (attempt 1) published at T-31m -> redispatched (attempt 1,
+    // delay 0, published_at null).
+    UUID q1 =
+        createQueuedJobWithOutbox(
+            leader, now.minus(Duration.ofMinutes(35)), now.minus(Duration.ofMinutes(31)));
+    // Q2: QUEUED, outbox published at T-29m -> untouched.
+    UUID q2 =
+        createQueuedJobWithOutbox(
+            leader, now.minus(Duration.ofMinutes(35)), now.minus(Duration.ofMinutes(29)));
+    // Q3: QUEUED, outbox unpublished (created_at T-40m) -> untouched.
+    UUID q3 = createQueuedJobWithOutbox(leader, now.minus(Duration.ofMinutes(40)), null);
+
+    // A1: ACCOMPANIMENT, QUEUED, requestedAt T-2d, no outbox row -> untouched.
+    UUID a1 = createAccompanimentJob(leader, now.minus(Duration.ofDays(2)));
+
+    int firstCount = jobService.sweep(now);
+    assertThat(firstCount).isEqualTo(3);
+
+    // R1 -> QUEUED, attempt 1, new outbox row attempt 2, delay 30s, published_at null.
+    ProcessingJob r1After = jobService.get(r1);
+    assertThat(r1After.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(r1After.getAttempt()).isEqualTo(1);
+    List<Map<String, Object>> r1Outbox = outboxRows(r1);
+    assertThat(r1Outbox).hasSize(2);
+    assertThat(r1Outbox.get(1).get("attempt")).isEqualTo(2);
+    assertThat(r1Outbox.get(1).get("delay_seconds")).isEqualTo(30);
+    assertThat(r1Outbox.get(1).get("published_at")).isNull();
+
+    // R3 -> FAILED, errorCode timeout.
+    ProcessingJob r3After = jobService.get(r3);
+    assertThat(r3After.getStatus()).isEqualTo(JobStatus.FAILED);
+    assertThat(r3After.getErrorCode()).isEqualTo("timeout");
+    assertThat(r3After.getFinishedAt()).isEqualTo(now);
+
+    // Q1 -> still QUEUED attempt 0, new outbox row attempt 1, delay 0, published_at null.
+    ProcessingJob q1After = jobService.get(q1);
+    assertThat(q1After.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(q1After.getAttempt()).isZero();
+    List<Map<String, Object>> q1Outbox = outboxRows(q1);
+    assertThat(q1Outbox).hasSize(2);
+    assertThat(q1Outbox.get(1).get("attempt")).isEqualTo(1);
+    assertThat(q1Outbox.get(1).get("delay_seconds")).isEqualTo(0);
+    assertThat(q1Outbox.get(1).get("published_at")).isNull();
+
+    // R2, Q2, Q3, A1 untouched.
+    ProcessingJob r2After = jobService.get(r2);
+    assertThat(r2After.getStatus()).isEqualTo(JobStatus.RUNNING);
+    assertThat(r2After.getAttempt()).isEqualTo(1);
+    assertThat(outboxRows(r2)).hasSize(1);
+
+    assertThat(jobService.get(q2).getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(outboxRows(q2)).hasSize(1);
+
+    assertThat(jobService.get(q3).getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(outboxRows(q3)).hasSize(1);
+
+    ProcessingJob a1After = jobService.get(a1);
+    assertThat(a1After.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(a1After.getAttempt()).isZero();
+    assertThat(outboxRows(a1)).isEmpty();
+
+    // Second sweep at the same instant changes nothing and returns 0.
+    int secondCount = jobService.sweep(now);
+    assertThat(secondCount).isZero();
+    assertThat(outboxRows(r1)).hasSize(2);
+    assertThat(outboxRows(q1)).hasSize(2);
+    assertThat(outboxRows(r2)).hasSize(1);
+    assertThat(outboxRows(q2)).hasSize(1);
+    assertThat(outboxRows(q3)).hasSize(1);
+    assertThat(outboxRows(a1)).isEmpty();
+  }
+
+  private UUID createRunningJob(Account leader, int attempt, Instant startedAt) {
+    UUID versionId = createDraftVersion(leader);
+    ProcessingJob job = jobService.submit(JobType.RECOGNITION, versionId, null);
+    jdbc.update(
+        "UPDATE processing_job"
+            + " SET status = 'RUNNING', attempt = ?, started_at = ?"
+            + " WHERE job_id = ?",
+        attempt,
+        Timestamp.from(startedAt),
+        job.getId());
+    jdbc.update(
+        "UPDATE job_outbox SET published_at = ? WHERE job_id = ?",
+        Timestamp.from(startedAt.minusSeconds(5)),
+        job.getId());
+    return job.getId();
+  }
+
+  private UUID createQueuedJobWithOutbox(
+      Account leader, Instant createdAt, Instant publishedAtOrNull) {
+    UUID versionId = createDraftVersion(leader);
+    ProcessingJob job = jobService.submit(JobType.RECOGNITION, versionId, null);
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ?, published_at = ? WHERE job_id = ?",
+        Timestamp.from(createdAt),
+        publishedAtOrNull == null ? null : Timestamp.from(publishedAtOrNull),
+        job.getId());
+    return job.getId();
+  }
+
+  private UUID createAccompanimentJob(Account leader, Instant requestedAt) {
+    UUID versionId = createDraftVersion(leader);
+    ProcessingJob job = jobService.submit(JobType.ACCOMPANIMENT, versionId, null);
+    jdbc.update(
+        "UPDATE processing_job SET requested_at = ? WHERE job_id = ?",
+        Timestamp.from(requestedAt),
+        job.getId());
+    return job.getId();
+  }
+
+  private List<Map<String, Object>> outboxRows(UUID jobId) {
+    return jdbc.queryForList(
+        "SELECT outbox_id, job_id, attempt, delay_seconds, created_at, published_at"
+            + " FROM job_outbox WHERE job_id = ?"
+            + " ORDER BY created_at, outbox_id",
+        jobId);
+  }
+
+  private UUID createDraftVersion(Account leader) {
+    UUID groupId = org.createOrchestra(leader, "오케스트라-" + Ids.next());
+    UUID scoreId = scores.createScore(leader, groupId, "악보-" + Ids.next());
+    UUID versionId = Ids.next();
+    jdbc.update(
+        "INSERT INTO score_version"
+            + " (version_id, score_id, created_by, version_status, created_at, status_changed_at)"
+            + " VALUES (?, ?, ?, 'DRAFT', ?, ?)",
+        versionId,
+        scoreId,
+        leader.userId(),
+        Timestamp.from(NOW),
+        Timestamp.from(NOW));
+    return versionId;
+  }
+}
