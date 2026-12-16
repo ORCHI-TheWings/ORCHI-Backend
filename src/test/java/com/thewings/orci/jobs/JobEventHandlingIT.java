@@ -313,6 +313,133 @@ class JobEventHandlingIT extends IntegrationTestBase {
     assertThat(rows.get(1).get("delay_seconds")).isEqualTo(30);
   }
 
+  /**
+   * Out-of-range worker startedAt (before requestedAt or beyond clock + clockSkewTolerance) is
+   * clamped to the backend clock; in-range values are kept verbatim.
+   */
+  @Test
+  void workerStartedAtClampsOutOfRangeAndKeepsInRange() {
+    Account leader = auth.newAccount("started-clamp-leader");
+
+    // 1) Far-future startedAt (> NOW + 5m) -> clamped to NOW, so sweep times it out after 10m.
+    UUID futureVersion = createDraftVersion(leader);
+    ProcessingJob futureJob = jobService.submit(JobType.RECOGNITION, futureVersion, null);
+    assertThat(
+            jobService.onEvent(
+                startedEvent(
+                    futureJob.getId(),
+                    futureVersion,
+                    1,
+                    NOW.plus(Duration.ofHours(2)),
+                    NOW,
+                    WORKER_VERSION)))
+        .isEqualTo(EventResult.APPLIED);
+    assertThat(jobService.get(futureJob.getId()).getStartedAt()).isEqualTo(NOW);
+
+    int swept = jobService.sweep(NOW.plus(Duration.ofMinutes(11)));
+    assertThat(swept).isGreaterThanOrEqualTo(1);
+    JobView futureAfterSweep = JobView.of(jobService.get(futureJob.getId()));
+    assertThat(futureAfterSweep.status()).isEqualTo(JobStatus.QUEUED);
+    assertThat(futureAfterSweep.attempt()).isEqualTo(1);
+    assertThat(outboxRows(futureJob.getId())).hasSize(2);
+
+    // 2) Past startedAt before requestedAt -> clamped to NOW, so sweep(NOW) does not time it out.
+    UUID pastVersion = createDraftVersion(leader);
+    ProcessingJob pastJob = jobService.submit(JobType.RECOGNITION, pastVersion, null);
+    assertThat(
+            jobService.onEvent(
+                startedEvent(
+                    pastJob.getId(),
+                    pastVersion,
+                    1,
+                    NOW.minus(Duration.ofMinutes(20)),
+                    NOW,
+                    WORKER_VERSION)))
+        .isEqualTo(EventResult.APPLIED);
+    assertThat(jobService.get(pastJob.getId()).getStartedAt()).isEqualTo(NOW);
+    assertThat(jobService.sweep(NOW)).isZero();
+    assertThat(jobService.get(pastJob.getId()).getStatus()).isEqualTo(JobStatus.RUNNING);
+
+    // 3a) In-range startedAt between requestedAt and NOW -> kept verbatim.
+    UUID inRangePastVersion = createDraftVersion(leader);
+    ProcessingJob inRangePastJob = jobService.submit(JobType.RECOGNITION, inRangePastVersion, null);
+    jdbc.update(
+        "UPDATE processing_job SET requested_at = ? WHERE job_id = ?",
+        Timestamp.from(NOW.minus(Duration.ofMinutes(2))),
+        inRangePastJob.getId());
+    Instant reportedBetween = NOW.minus(Duration.ofMinutes(1));
+    assertThat(
+            jobService.onEvent(
+                startedEvent(
+                    inRangePastJob.getId(),
+                    inRangePastVersion,
+                    1,
+                    reportedBetween,
+                    NOW,
+                    WORKER_VERSION)))
+        .isEqualTo(EventResult.APPLIED);
+    assertThat(jobService.get(inRangePastJob.getId()).getStartedAt()).isEqualTo(reportedBetween);
+
+    // 3b) In-range startedAt within +clockSkewTolerance (NOW + 4m <= NOW + 5m) -> kept verbatim.
+    UUID inRangeFutureVersion = createDraftVersion(leader);
+    ProcessingJob inRangeFutureJob =
+        jobService.submit(JobType.RECOGNITION, inRangeFutureVersion, null);
+    Instant reportedWithinSkew = NOW.plus(Duration.ofMinutes(4));
+    assertThat(
+            jobService.onEvent(
+                startedEvent(
+                    inRangeFutureJob.getId(),
+                    inRangeFutureVersion,
+                    1,
+                    reportedWithinSkew,
+                    NOW,
+                    WORKER_VERSION)))
+        .isEqualTo(EventResult.APPLIED);
+    assertThat(jobService.get(inRangeFutureJob.getId()).getStartedAt())
+        .isEqualTo(reportedWithinSkew);
+
+    // Clean up RUNNING jobs so they do not affect other tests sharing this DB.
+    jobService.fail(pastJob.getId(), "cleanup");
+    jobService.fail(inRangePastJob.getId(), "cleanup");
+    jobService.fail(inRangeFutureJob.getId(), "cleanup");
+  }
+
+  /** markRunning advances attempt to attempt + 1 so subsequent events for that attempt apply. */
+  @Test
+  void markRunningBumpsAttemptSoEventCanCompleteJob() {
+    Account leader = auth.newAccount("mark-running-attempt-leader");
+    UUID versionId = createDraftVersion(leader);
+    ProcessingJob job = jobService.submit(JobType.RECOGNITION, versionId, null);
+
+    jobService.markRunning(job.getId(), NOW);
+    JobView running = JobView.of(jobService.get(job.getId()));
+    assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+    assertThat(running.attempt()).isEqualTo(1);
+    assertThat(running.startedAt()).isEqualTo(NOW);
+
+    // Calling markRunning again is idempotent and does not bump attempt further.
+    jobService.markRunning(job.getId(), NOW.plusSeconds(5));
+    assertThat(JobView.of(jobService.get(job.getId()))).isEqualTo(running);
+
+    // Duplicate STARTED for attempt 1 is ignored, and SUCCEEDED for attempt 1 completes the job.
+    assertThat(
+            jobService.onEvent(startedEvent(job.getId(), versionId, 1, NOW, NOW, WORKER_VERSION)))
+        .isEqualTo(EventResult.IGNORED);
+    assertThat(
+            jobService.onEvent(
+                succeededEvent(
+                    job.getId(), versionId, 1, NOW, NOW.plusSeconds(10), WORKER_VERSION)))
+        .isEqualTo(EventResult.APPLIED);
+
+    JobView succeeded = JobView.of(jobService.get(job.getId()));
+    assertThat(succeeded.status()).isEqualTo(JobStatus.SUCCEEDED);
+    assertThat(succeeded.attempt()).isEqualTo(1);
+    assertThat(succeeded.resultRef())
+        .isEqualTo("recognition/" + versionId + "/" + job.getId() + "/1/");
+    assertThat(succeeded.finishedAt()).isEqualTo(NOW);
+    assertThat(handler.appliedJobIds()).containsExactly(job.getId());
+  }
+
   /** Sweep runs each job in its own transaction: a throwing onFailed does not roll back others. */
   @Test
   void sweepIsolatesPerJobFailureWhenOnFailedThrows() {

@@ -133,10 +133,14 @@ public class ProcessingJob extends UuidEntity {
     return status == JobStatus.SUCCEEDED || status == JobStatus.FAILED;
   }
 
-  /** Transitions a queued job to {@code RUNNING} with the given start time. */
+  /**
+   * Transitions a queued job to {@code RUNNING} for the next attempt ({@code attempt + 1}) with the
+   * given start time.
+   */
   void markRunning(Instant startedAt) {
     Objects.requireNonNull(startedAt, "startedAt");
     if (status == JobStatus.QUEUED) {
+      this.attempt = this.attempt + 1;
       this.status = JobStatus.RUNNING;
       this.startedAt = startedAt;
     }

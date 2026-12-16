@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 /**
@@ -21,6 +22,8 @@ import org.springframework.validation.annotation.Validated;
  * @param dispatchWaitLimit maximum time a {@code QUEUED} job may wait after outbox publication
  *     before redispatch
  * @param dispatchTypes job types that write outbox rows and are monitored by the watchdog
+ * @param clockSkewTolerance maximum allowed forward skew for worker-reported {@code startedAt}
+ *     beyond the backend clock before clamping to the backend clock (default {@code 5m})
  */
 @Validated
 @ConfigurationProperties("orci.jobs")
@@ -29,7 +32,8 @@ public record JobsProperties(
     @NotNull List<Duration> retryDelays,
     @NotNull Duration recognitionTimeout,
     @NotNull Duration dispatchWaitLimit,
-    @NotNull Set<JobType> dispatchTypes) {
+    @NotNull Set<JobType> dispatchTypes,
+    @DefaultValue("5m") @NotNull Duration clockSkewTolerance) {
 
   /** Defensive immutable copies of collections. */
   public JobsProperties {
@@ -53,5 +57,12 @@ public record JobsProperties(
       }
     }
     return true;
+  }
+
+  /** Validates that {@code clockSkewTolerance} is strictly positive. */
+  @AssertTrue(message = "clockSkewTolerance must be positive")
+  public boolean isClockSkewTolerancePositive() {
+    return clockSkewTolerance == null
+        || (!clockSkewTolerance.isZero() && !clockSkewTolerance.isNegative());
   }
 }

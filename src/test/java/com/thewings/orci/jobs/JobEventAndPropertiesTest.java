@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.thewings.orci.common.id.Ids;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -293,5 +294,48 @@ class JobEventAndPropertiesTest {
             "orci.jobs.retry-delays=30s,1799s",
             "orci.jobs.dispatch-wait-limit=30m")
         .run(context -> assertThat(context).hasNotFailed());
+  }
+
+  @Test
+  void jobsPropertiesDefaultsAndValidatesClockSkewTolerance() {
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=3")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context.getBean(JobsProperties.class).clockSkewTolerance())
+                  .isEqualTo(Duration.ofMinutes(5));
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=3", "orci.jobs.clock-skew-tolerance=0s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("clockSkewTolerance");
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=3", "orci.jobs.clock-skew-tolerance=-1m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("clockSkewTolerance");
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=3", "orci.jobs.clock-skew-tolerance=2m")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context.getBean(JobsProperties.class).clockSkewTolerance())
+                  .isEqualTo(Duration.ofMinutes(2));
+            });
   }
 }

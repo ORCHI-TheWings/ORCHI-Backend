@@ -131,15 +131,17 @@ public class JobService {
   }
 
   /**
-   * Transitions a queued job to {@code RUNNING} with {@code startedAt}; terminal or already-running
-   * jobs are ignored.
+   * Transitions a queued job to {@code RUNNING} for the next attempt ({@code attempt + 1}) with
+   * {@code startedAt}; terminal, already-running, or max-attempt jobs are ignored.
    */
   @Transactional
   public void markRunning(UUID jobId, Instant startedAt) {
     Objects.requireNonNull(jobId, "jobId");
     Objects.requireNonNull(startedAt, "startedAt");
     ProcessingJob job = lockJob(jobId);
-    if (job.isTerminal() || job.getStatus() == JobStatus.RUNNING) {
+    if (job.isTerminal()
+        || job.getStatus() == JobStatus.RUNNING
+        || job.getAttempt() >= properties.maxAttempts()) {
       return;
     }
     job.markRunning(startedAt);
@@ -210,7 +212,7 @@ public class JobService {
       if (eventAttempt != currentAttempt + 1) {
         return EventResult.IGNORED;
       }
-      Instant startedAt = event.startedAt() != null ? event.startedAt() : now;
+      Instant startedAt = resolveStartedAt(job, event.startedAt(), now);
       job.acceptAttempt(eventAttempt, startedAt, event.workerVersion());
     } else if (job.getStatus() == JobStatus.RUNNING) {
       if (eventAttempt != currentAttempt || event.eventType() == JobEventType.STARTED) {
@@ -373,6 +375,17 @@ public class JobService {
     }
     int index = Math.max(0, Math.min(completedAttempt - 1, delays.size() - 1));
     return delays.get(index);
+  }
+
+  private Instant resolveStartedAt(ProcessingJob job, Instant reportedStartedAt, Instant now) {
+    if (reportedStartedAt == null) {
+      return now;
+    }
+    Instant maxAllowed = now.plus(properties.clockSkewTolerance());
+    if (reportedStartedAt.isBefore(job.getRequestedAt()) || reportedStartedAt.isAfter(maxAllowed)) {
+      return now;
+    }
+    return reportedStartedAt;
   }
 
   private static String resolveResultRef(ProcessingJob job, Map<String, Object> result) {
