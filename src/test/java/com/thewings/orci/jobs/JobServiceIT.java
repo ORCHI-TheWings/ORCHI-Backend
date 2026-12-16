@@ -77,6 +77,11 @@ class JobServiceIT extends IntegrationTestBase {
         tx.execute(status -> jobService.submit(JobType.RECOGNITION, versionId, null));
     assertThat(committed).isNotNull();
 
+    Integer afterCommit =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM processing_job WHERE version_id = ?", Integer.class, versionId);
+    assertThat(afterCommit).isEqualTo(1);
+
     ProcessingJob reloaded = jobService.get(committed.getId());
     assertThat(reloaded.getJobType()).isEqualTo(JobType.RECOGNITION);
     assertThat(reloaded.getVersionId()).isEqualTo(versionId);

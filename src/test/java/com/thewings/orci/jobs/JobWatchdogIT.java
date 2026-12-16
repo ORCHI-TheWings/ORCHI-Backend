@@ -125,6 +125,49 @@ class JobWatchdogIT extends IntegrationTestBase {
     assertThat(snapshot(a1)).isEqualTo(a1Before);
   }
 
+  /** Stale QUEUED dispatch-type jobs that have no outbox row at all are redispatched by sweep. */
+  @Test
+  void sweepRedispatchesStaleQueuedDispatchJobWithNoOutboxRow() {
+    Account leader = auth.newAccount("orphan-queued-leader");
+    Instant now = NOW;
+
+    UUID orphanStale =
+        createQueuedRecognitionJobWithoutOutbox(leader, now.minus(Duration.ofMinutes(31)));
+    final UUID orphanFresh =
+        createQueuedRecognitionJobWithoutOutbox(leader, now.minus(Duration.ofMinutes(29)));
+    final JobSnapshot freshBefore = snapshot(orphanFresh);
+
+    int firstCount = jobService.sweep(now);
+    assertThat(firstCount).isEqualTo(1);
+
+    JobView staleAfter = JobView.of(jobService.get(orphanStale));
+    assertThat(staleAfter.status()).isEqualTo(JobStatus.QUEUED);
+    assertThat(staleAfter.attempt()).isZero();
+    List<Map<String, Object>> staleOutbox = outboxRows(orphanStale);
+    assertThat(staleOutbox).hasSize(1);
+    assertThat(staleOutbox.getFirst().get("attempt")).isEqualTo(1);
+    assertThat(staleOutbox.getFirst().get("delay_seconds")).isEqualTo(0);
+    assertThat(staleOutbox.getFirst().get("published_at")).isNull();
+
+    assertThat(snapshot(orphanFresh)).isEqualTo(freshBefore);
+
+    JobSnapshot staleSnapshot = snapshot(orphanStale);
+    assertThat(jobService.sweep(now)).isZero();
+    assertThat(snapshot(orphanStale)).isEqualTo(staleSnapshot);
+    assertThat(snapshot(orphanFresh)).isEqualTo(freshBefore);
+  }
+
+  private UUID createQueuedRecognitionJobWithoutOutbox(Account leader, Instant requestedAt) {
+    UUID versionId = createDraftVersion(leader);
+    ProcessingJob job = jobService.submit(JobType.RECOGNITION, versionId, null);
+    jdbc.update("DELETE FROM job_outbox WHERE job_id = ?", job.getId());
+    jdbc.update(
+        "UPDATE processing_job SET requested_at = ? WHERE job_id = ?",
+        Timestamp.from(requestedAt),
+        job.getId());
+    return job.getId();
+  }
+
   private JobSnapshot snapshot(UUID jobId) {
     return new JobSnapshot(JobView.of(jobService.get(jobId)), outboxRows(jobId));
   }

@@ -1,5 +1,6 @@
 package com.thewings.orci.jobs;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -15,7 +16,7 @@ import org.springframework.validation.annotation.Validated;
  * @param maxAttempts maximum number of worker attempts before a retryable failure becomes terminal
  *     (bounded to {@code 1..3} to match {@code ck_processing_job_attempt})
  * @param retryDelays delivery delays for retry attempts (index 0 for attempt 2, index 1 for attempt
- *     3)
+ *     3); every entry must be strictly less than {@code dispatchWaitLimit}
  * @param recognitionTimeout maximum time a {@code RUNNING} job may run before watchdog timeout
  * @param dispatchWaitLimit maximum time a {@code QUEUED} job may wait after outbox publication
  *     before redispatch
@@ -34,5 +35,23 @@ public record JobsProperties(
   public JobsProperties {
     retryDelays = retryDelays == null ? List.of() : List.copyOf(retryDelays);
     dispatchTypes = dispatchTypes == null ? Set.of() : Set.copyOf(dispatchTypes);
+  }
+
+  /**
+   * Validates that every {@code retryDelays} entry is strictly shorter than {@code
+   * dispatchWaitLimit}, so the watchdog never redispatches a retry while it is still delayed in the
+   * queue.
+   */
+  @AssertTrue(message = "every retryDelays entry must be strictly less than dispatchWaitLimit")
+  public boolean isRetryDelaysShorterThanDispatchWaitLimit() {
+    if (dispatchWaitLimit == null || retryDelays == null) {
+      return true;
+    }
+    for (Duration delay : retryDelays) {
+      if (delay == null || delay.compareTo(dispatchWaitLimit) >= 0) {
+        return false;
+      }
+    }
+    return true;
   }
 }

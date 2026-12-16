@@ -297,7 +297,9 @@ public class S3ObjectStore implements ObjectStore {
 
   @Override
   public void deletePrefix(String prefix) {
-    Objects.requireNonNull(prefix, "prefix");
+    if (prefix == null || prefix.isBlank()) {
+      throw new IllegalArgumentException("prefix must not be blank");
+    }
     List<String> keys = listKeys(prefix);
     deleteAll(keys);
   }

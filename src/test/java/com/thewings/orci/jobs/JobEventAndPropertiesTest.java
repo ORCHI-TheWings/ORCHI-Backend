@@ -256,4 +256,42 @@ class JobEventAndPropertiesTest {
               assertThat(context.getBean(JobsProperties.class).maxAttempts()).isEqualTo(3);
             });
   }
+
+  @Test
+  void jobsPropertiesRequiresRetryDelaysStrictlyLessThanDispatchWaitLimit() {
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,30m",
+            "orci.jobs.dispatch-wait-limit=30m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("dispatchWaitLimit");
+            });
+
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,31m",
+            "orci.jobs.dispatch-wait-limit=30m")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class)
+                  .hasMessageContaining("dispatchWaitLimit");
+            });
+
+    propertiesRunner
+        .withPropertyValues(
+            "orci.jobs.max-attempts=3",
+            "orci.jobs.retry-delays=30s,1799s",
+            "orci.jobs.dispatch-wait-limit=30m")
+        .run(context -> assertThat(context).hasNotFailed());
+  }
 }

@@ -197,6 +197,21 @@ class S3ObjectStoreIT extends IntegrationTestBase {
         .isInstanceOf(ObjectNotFoundException.class);
   }
 
+  @Test
+  void deletePrefixRejectsBlankPrefixAndPreservesExistingObjects() {
+    StorageFixtures fixtures = new StorageFixtures(s3Client, storageProperties);
+    String key = "guard/test-" + Ids.next();
+    fixtures.put(key, "keep-me".getBytes(StandardCharsets.UTF_8), "text/plain");
+
+    assertThatThrownBy(() -> objectStore.deletePrefix(null))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> objectStore.deletePrefix(""))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> objectStore.deletePrefix("   "))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(objectStore.head(key)).isPresent();
+  }
+
   private static byte[] pngBytes(int totalLength) {
     byte[] bytes = new byte[totalLength];
     System.arraycopy(PNG_SIGNATURE, 0, bytes, 0, PNG_SIGNATURE.length);
