@@ -12,11 +12,16 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Lifecycle manager for {@link ProcessingJob}: submission, queries, worker event handling, retries
@@ -24,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class JobService {
+
+  private static final Logger LOG = LoggerFactory.getLogger(JobService.class);
 
   /** Error code recorded when a {@link JobResultHandler} throws {@link ResultInvalidException}. */
   public static final String RESULT_INVALID_ERROR_CODE = "result_invalid";
@@ -39,6 +46,7 @@ public class JobService {
   private final Map<JobType, JobResultHandler> handlers;
   private final JobsProperties properties;
   private final Clock clock;
+  private final TransactionTemplate perJobTx;
 
   /** Creates a job service wired with the registered result handlers and dispatcher. */
   public JobService(
@@ -47,12 +55,16 @@ public class JobService {
       JobDispatcher dispatcher,
       List<JobResultHandler> handlers,
       JobsProperties properties,
-      Clock clock) {
+      Clock clock,
+      PlatformTransactionManager transactionManager) {
     this.jobs = Objects.requireNonNull(jobs, "jobs");
     this.outbox = Objects.requireNonNull(outbox, "outbox");
     this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
     this.properties = Objects.requireNonNull(properties, "properties");
     this.clock = Objects.requireNonNull(clock, "clock");
+    this.perJobTx =
+        new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
+    this.perJobTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     Map<JobType, JobResultHandler> byType = new EnumMap<>(JobType.class);
     for (JobResultHandler handler : Objects.requireNonNull(handlers, "handlers")) {
       JobType handled = Objects.requireNonNull(handler.handles(), "handler.handles()");
@@ -191,13 +203,15 @@ public class JobService {
       return EventResult.IGNORED;
     }
 
+    Instant now = clock.instant();
     int currentAttempt = job.getAttempt();
     int eventAttempt = event.attempt();
     if (job.getStatus() == JobStatus.QUEUED) {
       if (eventAttempt != currentAttempt + 1) {
         return EventResult.IGNORED;
       }
-      job.acceptAttempt(eventAttempt, event.startedAt(), event.workerVersion());
+      Instant startedAt = event.startedAt() != null ? event.startedAt() : now;
+      job.acceptAttempt(eventAttempt, startedAt, event.workerVersion());
     } else if (job.getStatus() == JobStatus.RUNNING) {
       if (eventAttempt != currentAttempt || event.eventType() == JobEventType.STARTED) {
         return EventResult.IGNORED;
@@ -207,7 +221,6 @@ public class JobService {
       return EventResult.IGNORED;
     }
 
-    Instant now = clock.instant();
     switch (event.eventType()) {
       case STARTED -> {
         job.enterRunning();
@@ -219,7 +232,7 @@ public class JobService {
         applySucceed(job, outcome, now);
       }
       case FAILED -> {
-        JobError error = Objects.requireNonNull(event.error(), "event.error");
+        JobError error = event.error();
         handleFailure(job, error.code(), error.retryable(), now);
       }
       default -> throw new IllegalStateException("Unsupported event type: " + event.eventType());
@@ -238,10 +251,12 @@ public class JobService {
    *       attempt with zero delay.
    * </ul>
    *
+   * <p>Each candidate job runs in its own {@code REQUIRES_NEW} transaction in ascending {@code
+   * job_id} order so a failure on one job does not roll back or block other jobs.
+   *
    * @param now current instant evaluated by the watchdog
    * @return number of jobs acted upon
    */
-  @Transactional
   public int sweep(Instant now) {
     Objects.requireNonNull(now, "now");
     Set<JobType> dispatchTypes = properties.dispatchTypes();
@@ -252,38 +267,64 @@ public class JobService {
     int handled = 0;
     Instant timeoutCutoff = now.minus(properties.recognitionTimeout());
     for (UUID jobId : jobs.findTimedOutRunningJobIds(dispatchTypes, timeoutCutoff)) {
-      Optional<ProcessingJob> found = jobs.findByIdForUpdate(jobId);
-      if (found.isEmpty()) {
-        continue;
+      try {
+        Boolean acted =
+            perJobTx.execute(
+                status -> sweepTimedOutRunningJob(jobId, dispatchTypes, timeoutCutoff, now));
+        if (Boolean.TRUE.equals(acted)) {
+          handled++;
+        }
+      } catch (RuntimeException exception) {
+        LOG.error("Failed to sweep timed-out running job {}", jobId, exception);
       }
-      ProcessingJob job = found.get();
-      if (job.getStatus() != JobStatus.RUNNING
-          || !dispatchTypes.contains(job.getJobType())
-          || job.getStartedAt() == null
-          || job.getStartedAt().isAfter(timeoutCutoff)) {
-        continue;
-      }
-      handleFailure(job, TIMEOUT_ERROR_CODE, true, now);
-      handled++;
     }
 
     Instant waitCutoff = now.minus(properties.dispatchWaitLimit());
     for (UUID jobId : outbox.findQueuedJobIdsWithStaleOutbox(dispatchTypes, waitCutoff)) {
-      Optional<ProcessingJob> found = jobs.findByIdForUpdate(jobId);
-      if (found.isEmpty()) {
-        continue;
+      try {
+        Boolean acted =
+            perJobTx.execute(status -> sweepStaleQueuedJob(jobId, dispatchTypes, waitCutoff));
+        if (Boolean.TRUE.equals(acted)) {
+          handled++;
+        }
+      } catch (RuntimeException exception) {
+        LOG.error("Failed to sweep stale queued job {}", jobId, exception);
       }
-      ProcessingJob job = found.get();
-      if (job.getStatus() != JobStatus.QUEUED
-          || !dispatchTypes.contains(job.getJobType())
-          || !outbox.isEligibleForRedispatch(jobId, waitCutoff)) {
-        continue;
-      }
-      dispatcher.dispatch(JobView.of(job), Duration.ZERO);
-      handled++;
     }
 
     return handled;
+  }
+
+  private boolean sweepTimedOutRunningJob(
+      UUID jobId, Set<JobType> dispatchTypes, Instant timeoutCutoff, Instant now) {
+    Optional<ProcessingJob> found = jobs.findByIdForUpdate(jobId);
+    if (found.isEmpty()) {
+      return false;
+    }
+    ProcessingJob job = found.get();
+    if (job.getStatus() != JobStatus.RUNNING
+        || !dispatchTypes.contains(job.getJobType())
+        || job.getStartedAt() == null
+        || job.getStartedAt().isAfter(timeoutCutoff)) {
+      return false;
+    }
+    handleFailure(job, TIMEOUT_ERROR_CODE, true, now);
+    return true;
+  }
+
+  private boolean sweepStaleQueuedJob(UUID jobId, Set<JobType> dispatchTypes, Instant waitCutoff) {
+    Optional<ProcessingJob> found = jobs.findByIdForUpdate(jobId);
+    if (found.isEmpty()) {
+      return false;
+    }
+    ProcessingJob job = found.get();
+    if (job.getStatus() != JobStatus.QUEUED
+        || !dispatchTypes.contains(job.getJobType())
+        || !outbox.isEligibleForRedispatch(jobId, waitCutoff)) {
+      return false;
+    }
+    dispatcher.dispatch(JobView.of(job), Duration.ZERO);
+    return true;
   }
 
   private ProcessingJob lockJob(UUID jobId) {

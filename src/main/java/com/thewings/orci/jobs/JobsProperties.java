@@ -1,5 +1,6 @@
 package com.thewings.orci.jobs;
 
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
@@ -12,6 +13,7 @@ import org.springframework.validation.annotation.Validated;
  * Job retry, timeout and outbox dispatch settings, {@code orci.jobs.*}.
  *
  * @param maxAttempts maximum number of worker attempts before a retryable failure becomes terminal
+ *     (bounded to {@code 1..3} to match {@code ck_processing_job_attempt})
  * @param retryDelays delivery delays for retry attempts (index 0 for attempt 2, index 1 for attempt
  *     3)
  * @param recognitionTimeout maximum time a {@code RUNNING} job may run before watchdog timeout
@@ -22,7 +24,7 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("orci.jobs")
 public record JobsProperties(
-    @Min(1) int maxAttempts,
+    @Min(1) @Max(3) int maxAttempts,
     @NotNull List<Duration> retryDelays,
     @NotNull Duration recognitionTimeout,
     @NotNull Duration dispatchWaitLimit,

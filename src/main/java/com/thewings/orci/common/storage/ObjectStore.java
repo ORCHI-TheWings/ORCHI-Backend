@@ -43,10 +43,14 @@ public interface ObjectStore {
   /**
    * Reads up to {@code length} bytes starting at {@code offset}.
    *
+   * <p>Returns fewer than {@code length} bytes if the object ends earlier, and an empty array if
+   * {@code offset} is at or beyond the end of the object.
+   *
    * @param key object key
    * @param offset zero-based start offset in bytes
    * @param length maximum number of bytes to read
-   * @return the bytes read
+   * @return the bytes read (at most {@code length} bytes, or empty if {@code offset} is at or past
+   *     EOF)
    * @throws ObjectNotFoundException if no object exists at {@code key}
    */
   byte[] readRange(String key, long offset, int length);

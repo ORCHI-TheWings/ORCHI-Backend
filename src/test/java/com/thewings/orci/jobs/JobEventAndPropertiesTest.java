@@ -1,0 +1,259 @@
+package com.thewings.orci.jobs;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.thewings.orci.common.id.Ids;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.context.properties.bind.validation.BindValidationException;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+/** Unit tests for {@link JobEvent} boundary validation and {@link JobsProperties} constraints. */
+class JobEventAndPropertiesTest {
+
+  private static final Instant NOW = Instant.parse("2026-11-05T09:00:00Z");
+
+  private final ApplicationContextRunner propertiesRunner =
+      new ApplicationContextRunner()
+          .withUserConfiguration(JobsPropsConfig.class)
+          .withPropertyValues(
+              "orci.jobs.retry-delays=30s,120s",
+              "orci.jobs.recognition-timeout=10m",
+              "orci.jobs.dispatch-wait-limit=30m",
+              "orci.jobs.dispatch-types=RECOGNITION");
+
+  @EnableConfigurationProperties(JobsProperties.class)
+  static class JobsPropsConfig {}
+
+  @Test
+  void failedEventRequiresErrorAndForbidsResult() {
+    UUID jobId = Ids.next();
+    UUID versionId = Ids.next();
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.FAILED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("error");
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.FAILED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    Map.of(),
+                    new JobError("pipeline_error", true)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("result");
+  }
+
+  @Test
+  void succeededEventRequiresResultAndForbidsError() {
+    UUID jobId = Ids.next();
+    UUID versionId = Ids.next();
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.SUCCEEDED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("result");
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.SUCCEEDED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    Map.of(),
+                    new JobError("pipeline_error", false)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("error");
+  }
+
+  @Test
+  void startedEventAllowsNullStartedAtAndForbidsResultOrError() {
+    UUID jobId = Ids.next();
+    UUID versionId = Ids.next();
+
+    JobEvent valid =
+        new JobEvent(
+            jobId,
+            JobType.RECOGNITION,
+            versionId,
+            1,
+            JobEventType.STARTED,
+            "worker/1.0",
+            null,
+            NOW,
+            null,
+            null);
+    assertThat(valid.startedAt()).isNull();
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    Map.of(),
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    new JobError("x", false)))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void commonEventAndErrorFieldsAreValidatedAtBoundary() {
+    UUID jobId = Ids.next();
+    UUID versionId = Ids.next();
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    null,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    null,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    null,
+                    1,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    0,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class);
+
+    assertThatThrownBy(() -> new JobError(null, false))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new JobError("   ", true))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void jobsPropertiesBoundsMaxAttemptsBetweenOneAndThree() {
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=0")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=4")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.jobs.max-attempts=3")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context.getBean(JobsProperties.class).maxAttempts()).isEqualTo(3);
+            });
+  }
+}

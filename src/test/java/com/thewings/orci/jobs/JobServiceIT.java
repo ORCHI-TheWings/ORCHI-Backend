@@ -108,32 +108,30 @@ class JobServiceIT extends IntegrationTestBase {
     jobService.succeed(j1.getId(), outcome);
     jobService.succeed(j1.getId(), outcome);
     assertThat(recordingHandler.appliedJobIds()).containsExactly(j1.getId());
-    ProcessingJob j1AfterSucceed = jobService.get(j1.getId());
-    assertThat(j1AfterSucceed.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
-    assertThat(j1AfterSucceed.getFinishedAt()).isEqualTo(NOW);
-    assertThat(j1AfterSucceed.getResultRef()).isEqualTo(outcome.resultRef());
-    assertThat(j1AfterSucceed.getWorkerVersion()).isEqualTo("worker/1.0");
+    JobView j1AfterSucceed = JobView.of(jobService.get(j1.getId()));
+    assertThat(j1AfterSucceed.status()).isEqualTo(JobStatus.SUCCEEDED);
+    assertThat(j1AfterSucceed.finishedAt()).isEqualTo(NOW);
+    assertThat(j1AfterSucceed.resultRef()).isEqualTo(outcome.resultRef());
+    assertThat(j1AfterSucceed.workerVersion()).isEqualTo("worker/1.0");
+    assertThat(j1AfterSucceed.errorCode()).isNull();
 
-    // 2) fail(J1, "x") -> ignored, J1 unchanged.
+    // 2) fail(J1, "x") -> ignored, J1 completely unchanged.
     jobService.fail(j1.getId(), "x");
-    ProcessingJob j1AfterFail = jobService.get(j1.getId());
-    assertThat(j1AfterFail.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
-    assertThat(j1AfterFail.getErrorCode()).isNull();
+    assertThat(JobView.of(jobService.get(j1.getId()))).isEqualTo(j1AfterSucceed);
     assertThat(recordingHandler.failedJobIds()).isEmpty();
 
     // 3) fail(J2, "invalid_image") -> J2 FAILED with errorCode invalid_image.
     jobService.fail(j2.getId(), "invalid_image");
-    ProcessingJob j2AfterFail = jobService.get(j2.getId());
-    assertThat(j2AfterFail.getStatus()).isEqualTo(JobStatus.FAILED);
-    assertThat(j2AfterFail.getErrorCode()).isEqualTo("invalid_image");
-    assertThat(j2AfterFail.getFinishedAt()).isEqualTo(NOW);
+    JobView j2AfterFail = JobView.of(jobService.get(j2.getId()));
+    assertThat(j2AfterFail.status()).isEqualTo(JobStatus.FAILED);
+    assertThat(j2AfterFail.errorCode()).isEqualTo("invalid_image");
+    assertThat(j2AfterFail.finishedAt()).isEqualTo(NOW);
+    assertThat(j2AfterFail.resultRef()).isNull();
     assertThat(recordingHandler.failedJobIds()).containsExactly(j2.getId());
 
-    // 4) succeed(J2, outcome) -> ignored, J2 unchanged and apply not called again.
+    // 4) succeed(J2, outcome) -> ignored, J2 completely unchanged and apply not called again.
     jobService.succeed(j2.getId(), outcome);
-    ProcessingJob j2AfterSucceed = jobService.get(j2.getId());
-    assertThat(j2AfterSucceed.getStatus()).isEqualTo(JobStatus.FAILED);
-    assertThat(j2AfterSucceed.getErrorCode()).isEqualTo("invalid_image");
+    assertThat(JobView.of(jobService.get(j2.getId()))).isEqualTo(j2AfterFail);
     assertThat(recordingHandler.appliedJobIds()).containsExactly(j1.getId());
   }
 
@@ -266,8 +264,10 @@ class JobServiceIT extends IntegrationTestBase {
         RecordingDispatcher dispatcher,
         RecordingRecognitionHandler handler,
         JobsProperties properties,
-        Clock clock) {
-      return new JobService(jobs, outbox, dispatcher, List.of(handler), properties, clock);
+        Clock clock,
+        PlatformTransactionManager txManager) {
+      return new JobService(
+          jobs, outbox, dispatcher, List.of(handler), properties, clock, txManager);
     }
   }
 }

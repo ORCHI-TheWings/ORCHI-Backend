@@ -59,6 +59,7 @@ public class S3ObjectStore implements ObjectStore {
   private static final int MAX_DELETE_BATCH = 1000;
   private static final int READ_BUFFER_SIZE = 8192;
   private static final int HTTP_NOT_FOUND = 404;
+  private static final int HTTP_RANGE_NOT_SATISFIABLE = 416;
 
   private final S3Client s3;
   private final S3Presigner presigner;
@@ -182,6 +183,9 @@ public class S3ObjectStore implements ObjectStore {
     } catch (S3Exception exception) {
       if (exception.statusCode() == HTTP_NOT_FOUND) {
         throw new ObjectNotFoundException(key, exception);
+      }
+      if (exception.statusCode() == HTTP_RANGE_NOT_SATISFIABLE) {
+        return new byte[0];
       }
       throw new StorageException("Failed to read range of object: " + key, exception);
     } catch (IOException | SdkException exception) {

@@ -43,13 +43,14 @@ public interface ProcessingJobRepository extends JpaRepository<ProcessingJob, UU
 
   /**
    * Returns IDs of {@code RUNNING} jobs in {@code jobTypes} whose {@code startedAt} is at or before
-   * {@code startedBefore}.
+   * {@code startedBefore}, ordered by {@code job_id} to avoid lock-order deadlocks.
    */
   @Query(
       "select j.id from ProcessingJob j"
           + " where j.status = com.thewings.orci.jobs.JobStatus.RUNNING"
           + " and j.jobType in :jobTypes"
           + " and j.startedAt is not null"
-          + " and j.startedAt <= :startedBefore")
+          + " and j.startedAt <= :startedBefore"
+          + " order by j.id asc")
   List<UUID> findTimedOutRunningJobIds(Set<JobType> jobTypes, Instant startedBefore);
 }

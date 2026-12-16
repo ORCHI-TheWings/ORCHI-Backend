@@ -1,7 +1,5 @@
 package com.thewings.orci.jobs;
 
-import java.util.Objects;
-
 /**
  * Failure details carried by a {@link JobEventType#FAILED} event.
  *
@@ -12,8 +10,7 @@ public record JobError(String code, boolean retryable) {
 
   /** Validates that {@code code} is non-blank. */
   public JobError {
-    Objects.requireNonNull(code, "code");
-    if (code.isBlank()) {
+    if (code == null || code.isBlank()) {
       throw new IllegalArgumentException("code must not be blank");
     }
   }

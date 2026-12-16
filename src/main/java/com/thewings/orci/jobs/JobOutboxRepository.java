@@ -79,7 +79,7 @@ public class JobOutboxRepository {
             + "   )"
             + "   AND latest.published_at IS NOT NULL"
             + "   AND latest.published_at <= :publishedBefore"
-            + " ORDER BY j.job_id",
+            + " ORDER BY j.job_id ASC",
         params,
         (rs, rowNum) -> rs.getObject("job_id", UUID.class));
   }

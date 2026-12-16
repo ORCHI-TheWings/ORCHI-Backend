@@ -69,6 +69,11 @@ class JobWatchdogIT extends IntegrationTestBase {
     // A1: ACCOMPANIMENT, QUEUED, requestedAt T-2d, no outbox row -> untouched.
     UUID a1 = createAccompanimentJob(leader, now.minus(Duration.ofDays(2)));
 
+    final JobSnapshot r2Before = snapshot(r2);
+    final JobSnapshot q2Before = snapshot(q2);
+    final JobSnapshot q3Before = snapshot(q3);
+    final JobSnapshot a1Before = snapshot(a1);
+
     int firstCount = jobService.sweep(now);
     assertThat(firstCount).isEqualTo(3);
 
@@ -98,33 +103,33 @@ class JobWatchdogIT extends IntegrationTestBase {
     assertThat(q1Outbox.get(1).get("delay_seconds")).isEqualTo(0);
     assertThat(q1Outbox.get(1).get("published_at")).isNull();
 
-    // R2, Q2, Q3, A1 untouched.
-    ProcessingJob r2After = jobService.get(r2);
-    assertThat(r2After.getStatus()).isEqualTo(JobStatus.RUNNING);
-    assertThat(r2After.getAttempt()).isEqualTo(1);
-    assertThat(outboxRows(r2)).hasSize(1);
+    // R2, Q2, Q3, A1 completely untouched (full job state and outbox rows equal to before sweep).
+    assertThat(snapshot(r2)).isEqualTo(r2Before);
+    assertThat(snapshot(q2)).isEqualTo(q2Before);
+    assertThat(snapshot(q3)).isEqualTo(q3Before);
+    assertThat(snapshot(a1)).isEqualTo(a1Before);
 
-    assertThat(jobService.get(q2).getStatus()).isEqualTo(JobStatus.QUEUED);
-    assertThat(outboxRows(q2)).hasSize(1);
+    // Snapshot all 7 jobs after first sweep, then verify second sweep changes nothing.
+    final JobSnapshot r1Snapshot = snapshot(r1);
+    final JobSnapshot r3Snapshot = snapshot(r3);
+    final JobSnapshot q1Snapshot = snapshot(q1);
 
-    assertThat(jobService.get(q3).getStatus()).isEqualTo(JobStatus.QUEUED);
-    assertThat(outboxRows(q3)).hasSize(1);
-
-    ProcessingJob a1After = jobService.get(a1);
-    assertThat(a1After.getStatus()).isEqualTo(JobStatus.QUEUED);
-    assertThat(a1After.getAttempt()).isZero();
-    assertThat(outboxRows(a1)).isEmpty();
-
-    // Second sweep at the same instant changes nothing and returns 0.
     int secondCount = jobService.sweep(now);
     assertThat(secondCount).isZero();
-    assertThat(outboxRows(r1)).hasSize(2);
-    assertThat(outboxRows(q1)).hasSize(2);
-    assertThat(outboxRows(r2)).hasSize(1);
-    assertThat(outboxRows(q2)).hasSize(1);
-    assertThat(outboxRows(q3)).hasSize(1);
-    assertThat(outboxRows(a1)).isEmpty();
+    assertThat(snapshot(r1)).isEqualTo(r1Snapshot);
+    assertThat(snapshot(r2)).isEqualTo(r2Before);
+    assertThat(snapshot(r3)).isEqualTo(r3Snapshot);
+    assertThat(snapshot(q1)).isEqualTo(q1Snapshot);
+    assertThat(snapshot(q2)).isEqualTo(q2Before);
+    assertThat(snapshot(q3)).isEqualTo(q3Before);
+    assertThat(snapshot(a1)).isEqualTo(a1Before);
   }
+
+  private JobSnapshot snapshot(UUID jobId) {
+    return new JobSnapshot(JobView.of(jobService.get(jobId)), outboxRows(jobId));
+  }
+
+  private record JobSnapshot(JobView job, List<Map<String, Object>> outbox) {}
 
   private UUID createRunningJob(Account leader, int attempt, Instant startedAt) {
     UUID versionId = createDraftVersion(leader);

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.thewings.orci.common.id.Ids;
 import com.thewings.orci.common.storage.ObjectInfo;
+import com.thewings.orci.common.storage.ObjectNotFoundException;
 import com.thewings.orci.common.storage.ObjectStore;
 import com.thewings.orci.common.storage.ObjectTooLargeException;
 import com.thewings.orci.common.storage.PresignedDownload;
@@ -21,7 +22,10 @@ import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 /** AT-32, AT-33: S3ObjectStore presigned PUT/GET round-trip and upload validation against MinIO. */
 class S3ObjectStoreIT extends IntegrationTestBase {
@@ -33,6 +37,7 @@ class S3ObjectStoreIT extends IntegrationTestBase {
 
   @Autowired ObjectStore objectStore;
   @Autowired S3Client s3Client;
+  @Autowired S3Presigner s3Presigner;
   @Autowired StorageProperties storageProperties;
 
   /** AT-32: presigned PUT, head, readRange, copy, delete and presigned GET round-trip. */
@@ -80,11 +85,32 @@ class S3ObjectStoreIT extends IntegrationTestBase {
   /** AT-33: app creates missing bucket on startup and presigned PUT rejects mismatched uploads. */
   @Test
   void presignedPutRejectsMismatchedUpload() throws Exception {
-    // 1) Configured bucket was created by the application at startup.
+    // 1) Configured bucket exists (created at startup) AND startup ensureBucketExists() creates a
+    // bucket when missing.
     assertThat(
             s3Client.headBucket(
                 HeadBucketRequest.builder().bucket(storageProperties.bucket()).build()))
         .isNotNull();
+    String missingBucket = "orci-missing-" + Ids.next();
+    assertThatThrownBy(
+            () -> s3Client.headBucket(HeadBucketRequest.builder().bucket(missingBucket).build()))
+        .isInstanceOf(NoSuchBucketException.class);
+    try {
+      StorageProperties missingProps =
+          new StorageProperties(
+              storageProperties.endpoint(),
+              storageProperties.publicEndpoint(),
+              storageProperties.region(),
+              missingBucket,
+              storageProperties.accessKey(),
+              storageProperties.secretKey(),
+              storageProperties.urlTtl());
+      new S3ObjectStore(s3Client, s3Presigner, missingProps).ensureBucketExists();
+      assertThat(s3Client.headBucket(HeadBucketRequest.builder().bucket(missingBucket).build()))
+          .isNotNull();
+    } finally {
+      s3Client.deleteBucket(DeleteBucketRequest.builder().bucket(missingBucket).build());
+    }
 
     String key = "k3";
     PresignedUpload upload = objectStore.presignPut(key, "image/png", 100, Duration.ofMinutes(10));
@@ -153,6 +179,22 @@ class S3ObjectStoreIT extends IntegrationTestBase {
 
     objectStore.deletePrefix(prefix);
     assertThat(objectStore.listKeys(prefix)).isEmpty();
+  }
+
+  @Test
+  void readRangeHandlesPartialTailPastEndOfObjectAndMissingKey() {
+    StorageFixtures fixtures = new StorageFixtures(s3Client, storageProperties);
+    String key = "range/test-" + Ids.next();
+    byte[] body = "0123456789".getBytes(StandardCharsets.US_ASCII);
+    fixtures.put(key, body, "application/octet-stream");
+
+    assertThat(objectStore.readRange(key, 6, 10))
+        .isEqualTo("6789".getBytes(StandardCharsets.US_ASCII));
+    assertThat(objectStore.readRange(key, body.length, 4)).isEmpty();
+    assertThat(objectStore.readRange(key, body.length + 50L, 4)).isEmpty();
+    assertThat(objectStore.readRange(key, 0, 0)).isEmpty();
+    assertThatThrownBy(() -> objectStore.readRange("missing-" + Ids.next(), 0, 4))
+        .isInstanceOf(ObjectNotFoundException.class);
   }
 
   private static byte[] pngBytes(int totalLength) {

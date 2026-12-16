@@ -10,6 +10,7 @@ import com.thewings.orci.support.OrgFixtures;
 import com.thewings.orci.support.ScoreFixtures;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.ObjectMapper;
 
 /** AT-72, AT-73: worker event attempt rules, retry redispatch and result_invalid handling. */
@@ -64,42 +66,52 @@ class JobEventHandlingIT extends IntegrationTestBase {
     Instant s1 = NOW.plusSeconds(2);
     final Instant s2 = NOW.plusSeconds(10);
 
-    // 1) J1: STARTED(attempt 2) -> IGNORED, still QUEUED attempt 0.
+    // 1) J1: STARTED(attempt 2) -> IGNORED, J1 completely unchanged.
+    JobView j1Initial = JobView.of(jobService.get(j1.getId()));
     assertThat(jobService.onEvent(startedEvent(j1.getId(), versionId, 2, s1, s1, WORKER_VERSION)))
         .isEqualTo(EventResult.IGNORED);
-    ProcessingJob j1State = jobService.get(j1.getId());
-    assertThat(j1State.getStatus()).isEqualTo(JobStatus.QUEUED);
-    assertThat(j1State.getAttempt()).isZero();
+    assertThat(JobView.of(jobService.get(j1.getId()))).isEqualTo(j1Initial);
 
     // 2) J1: STARTED(attempt 1, S1, W) -> APPLIED, RUNNING, attempt 1, startedAt S1, workerVersion
     // W.
     assertThat(jobService.onEvent(startedEvent(j1.getId(), versionId, 1, s1, s1, WORKER_VERSION)))
         .isEqualTo(EventResult.APPLIED);
-    j1State = jobService.get(j1.getId());
-    assertThat(j1State.getStatus()).isEqualTo(JobStatus.RUNNING);
-    assertThat(j1State.getAttempt()).isEqualTo(1);
-    assertThat(j1State.getStartedAt()).isEqualTo(s1);
-    assertThat(j1State.getWorkerVersion()).isEqualTo(WORKER_VERSION);
+    JobView j1Running = JobView.of(jobService.get(j1.getId()));
+    assertThat(j1Running.status()).isEqualTo(JobStatus.RUNNING);
+    assertThat(j1Running.attempt()).isEqualTo(1);
+    assertThat(j1Running.startedAt()).isEqualTo(s1);
+    assertThat(j1Running.workerVersion()).isEqualTo(WORKER_VERSION);
+    assertThat(j1Running.finishedAt()).isNull();
+    assertThat(j1Running.resultRef()).isNull();
+    assertThat(j1Running.errorCode()).isNull();
 
-    // 3) J1: duplicate STARTED(attempt 1) -> IGNORED.
+    // 3) J1: duplicate STARTED(attempt 1) -> IGNORED, J1 completely unchanged.
     assertThat(
             jobService.onEvent(
-                startedEvent(j1.getId(), versionId, 1, s1, s1.plusSeconds(1), WORKER_VERSION)))
+                startedEvent(
+                    j1.getId(),
+                    versionId,
+                    1,
+                    s1.plusSeconds(5),
+                    s1.plusSeconds(5),
+                    "other-worker/9.9")))
         .isEqualTo(EventResult.IGNORED);
+    assertThat(JobView.of(jobService.get(j1.getId()))).isEqualTo(j1Running);
 
     // 4) J1: SUCCEEDED(attempt 1) -> APPLIED, SUCCEEDED, resultRef prefix, finishedAt, apply 1x.
     assertThat(
             jobService.onEvent(
                 succeededEvent(j1.getId(), versionId, 1, s1, s1.plusSeconds(30), WORKER_VERSION)))
         .isEqualTo(EventResult.APPLIED);
-    j1State = jobService.get(j1.getId());
-    assertThat(j1State.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
-    assertThat(j1State.getResultRef())
+    JobView j1Succeeded = JobView.of(jobService.get(j1.getId()));
+    assertThat(j1Succeeded.status()).isEqualTo(JobStatus.SUCCEEDED);
+    assertThat(j1Succeeded.resultRef())
         .isEqualTo("recognition/" + versionId + "/" + j1.getId() + "/1/");
-    assertThat(j1State.getFinishedAt()).isEqualTo(NOW);
+    assertThat(j1Succeeded.finishedAt()).isEqualTo(NOW);
+    assertThat(j1Succeeded.errorCode()).isNull();
     assertThat(handler.appliedJobIds()).hasSize(1).containsExactly(j1.getId());
 
-    // 5) J1: FAILED(attempt 1, retryable false) -> IGNORED, J1 unchanged.
+    // 5) J1: FAILED(attempt 1, retryable false) -> IGNORED, J1 completely unchanged.
     assertThat(
             jobService.onEvent(
                 failedEvent(
@@ -108,13 +120,12 @@ class JobEventHandlingIT extends IntegrationTestBase {
                     1,
                     s1,
                     s1.plusSeconds(35),
-                    WORKER_VERSION,
+                    "other-worker/9.9",
                     "invalid_image",
                     false)))
         .isEqualTo(EventResult.IGNORED);
-    j1State = jobService.get(j1.getId());
-    assertThat(j1State.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
-    assertThat(j1State.getErrorCode()).isNull();
+    assertThat(JobView.of(jobService.get(j1.getId()))).isEqualTo(j1Succeeded);
+    assertThat(handler.failedCalls()).isEmpty();
 
     // 6) J2: SUCCEEDED(attempt 1, S2) without STARTED -> APPLIED, SUCCEEDED, attempt 1, startedAt
     // S2.
@@ -122,12 +133,14 @@ class JobEventHandlingIT extends IntegrationTestBase {
             jobService.onEvent(
                 succeededEvent(j2.getId(), versionId, 1, s2, s2.plusSeconds(20), WORKER_VERSION)))
         .isEqualTo(EventResult.APPLIED);
-    ProcessingJob j2State = jobService.get(j2.getId());
-    assertThat(j2State.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
-    assertThat(j2State.getAttempt()).isEqualTo(1);
-    assertThat(j2State.getStartedAt()).isEqualTo(s2);
-    assertThat(j2State.getResultRef())
+    JobView j2Succeeded = JobView.of(jobService.get(j2.getId()));
+    assertThat(j2Succeeded.status()).isEqualTo(JobStatus.SUCCEEDED);
+    assertThat(j2Succeeded.attempt()).isEqualTo(1);
+    assertThat(j2Succeeded.startedAt()).isEqualTo(s2);
+    assertThat(j2Succeeded.finishedAt()).isEqualTo(NOW);
+    assertThat(j2Succeeded.resultRef())
         .isEqualTo("recognition/" + versionId + "/" + j2.getId() + "/1/");
+    assertThat(j2Succeeded.workerVersion()).isEqualTo(WORKER_VERSION);
     assertThat(handler.appliedJobIds()).hasSize(2).containsExactly(j1.getId(), j2.getId());
 
     // 7) Unknown jobId -> UNKNOWN_JOB.
@@ -273,6 +286,104 @@ class JobEventHandlingIT extends IntegrationTestBase {
             new FailureCall(invalidResultJob.getId(), "result_invalid"));
   }
 
+  /** STARTED with null startedAt fills startedAt from clock so watchdog sweep can time it out. */
+  @Test
+  void startedEventWithoutStartedAtDefaultsToClockAndIsTimedOutBySweep() {
+    Account leader = auth.newAccount("started-null-leader");
+    UUID versionId = createDraftVersion(leader);
+    ProcessingJob job = jobService.submit(JobType.RECOGNITION, versionId, null);
+
+    assertThat(
+            jobService.onEvent(startedEvent(job.getId(), versionId, 1, null, NOW, WORKER_VERSION)))
+        .isEqualTo(EventResult.APPLIED);
+    JobView running = JobView.of(jobService.get(job.getId()));
+    assertThat(running.status()).isEqualTo(JobStatus.RUNNING);
+    assertThat(running.attempt()).isEqualTo(1);
+    assertThat(running.startedAt()).isEqualTo(NOW);
+
+    int swept = jobService.sweep(NOW.plus(Duration.ofMinutes(11)));
+    assertThat(swept).isGreaterThanOrEqualTo(1);
+
+    JobView afterSweep = JobView.of(jobService.get(job.getId()));
+    assertThat(afterSweep.status()).isEqualTo(JobStatus.QUEUED);
+    assertThat(afterSweep.attempt()).isEqualTo(1);
+    List<Map<String, Object>> rows = outboxRows(job.getId());
+    assertThat(rows).hasSize(2);
+    assertThat(rows.get(1).get("attempt")).isEqualTo(2);
+    assertThat(rows.get(1).get("delay_seconds")).isEqualTo(30);
+  }
+
+  /** Sweep runs each job in its own transaction: a throwing onFailed does not roll back others. */
+  @Test
+  void sweepIsolatesPerJobFailureWhenOnFailedThrows() {
+    Account leader = auth.newAccount("sweep-isolation-leader");
+    Instant now = NOW;
+
+    UUID failingVersion = createDraftVersion(leader);
+    ProcessingJob failingR3 = jobService.submit(JobType.RECOGNITION, failingVersion, null);
+    markRunningInDb(failingR3.getId(), 3, now.minus(Duration.ofMinutes(11)));
+    handler.throwOnFailedForVersion(failingVersion);
+
+    UUID okR3Version = createDraftVersion(leader);
+    final ProcessingJob okR3 = jobService.submit(JobType.RECOGNITION, okR3Version, null);
+    markRunningInDb(okR3.getId(), 3, now.minus(Duration.ofMinutes(11)));
+
+    UUID okR1Version = createDraftVersion(leader);
+    final ProcessingJob okR1 = jobService.submit(JobType.RECOGNITION, okR1Version, null);
+    markRunningInDb(okR1.getId(), 1, now.minus(Duration.ofMinutes(11)));
+
+    UUID okQ1Version = createDraftVersion(leader);
+    final ProcessingJob okQ1 = jobService.submit(JobType.RECOGNITION, okQ1Version, null);
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ?, published_at = ? WHERE job_id = ?",
+        Timestamp.from(now.minus(Duration.ofMinutes(35))),
+        Timestamp.from(now.minus(Duration.ofMinutes(31))),
+        okQ1.getId());
+
+    JobView failingBefore = JobView.of(jobService.get(failingR3.getId()));
+    List<Map<String, Object>> failingOutboxBefore = outboxRows(failingR3.getId());
+
+    int handled = jobService.sweep(now);
+    assertThat(handled).isEqualTo(3);
+
+    // The failing job's transaction rolled back cleanly.
+    assertThat(JobView.of(jobService.get(failingR3.getId()))).isEqualTo(failingBefore);
+    assertThat(outboxRows(failingR3.getId())).isEqualTo(failingOutboxBefore);
+
+    // Other timed-out and stale queued jobs were still committed in their own transactions.
+    JobView okR3After = JobView.of(jobService.get(okR3.getId()));
+    assertThat(okR3After.status()).isEqualTo(JobStatus.FAILED);
+    assertThat(okR3After.errorCode()).isEqualTo("timeout");
+    assertThat(handler.failedCalls()).contains(new FailureCall(okR3.getId(), "timeout"));
+
+    JobView okR1After = JobView.of(jobService.get(okR1.getId()));
+    assertThat(okR1After.status()).isEqualTo(JobStatus.QUEUED);
+    assertThat(okR1After.attempt()).isEqualTo(1);
+    assertThat(outboxRows(okR1.getId())).hasSize(2);
+
+    JobView okQ1After = JobView.of(jobService.get(okQ1.getId()));
+    assertThat(okQ1After.status()).isEqualTo(JobStatus.QUEUED);
+    assertThat(outboxRows(okQ1.getId())).hasSize(2);
+
+    // Clean up failingR3 so it does not affect subsequent tests sharing this database.
+    handler.reset();
+    jobService.fail(failingR3.getId(), "cleanup");
+  }
+
+  private void markRunningInDb(UUID jobId, int attempt, Instant startedAt) {
+    jdbc.update(
+        "UPDATE processing_job"
+            + " SET status = 'RUNNING', attempt = ?, started_at = ?"
+            + " WHERE job_id = ?",
+        attempt,
+        Timestamp.from(startedAt),
+        jobId);
+    jdbc.update(
+        "UPDATE job_outbox SET published_at = ? WHERE job_id = ?",
+        Timestamp.from(startedAt.minusSeconds(5)),
+        jobId);
+  }
+
   private List<Map<String, Object>> outboxRows(UUID jobId) {
     return jdbc.queryForList(
         "SELECT outbox_id, job_id, attempt, delay_seconds, published_at"
@@ -366,6 +477,7 @@ class JobEventHandlingIT extends IntegrationTestBase {
     private final List<UUID> appliedJobIds = new CopyOnWriteArrayList<>();
     private final List<FailureCall> failedCalls = new CopyOnWriteArrayList<>();
     private final Set<UUID> invalidVersions = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> throwingOnFailedVersions = ConcurrentHashMap.newKeySet();
 
     @Override
     public JobType handles() {
@@ -382,11 +494,18 @@ class JobEventHandlingIT extends IntegrationTestBase {
 
     @Override
     public void onFailed(JobView job, String errorCode) {
+      if (throwingOnFailedVersions.contains(job.versionId())) {
+        throw new IllegalStateException("Simulated onFailed failure for " + job.jobId());
+      }
       failedCalls.add(new FailureCall(job.jobId(), errorCode));
     }
 
     void failVersionAsInvalid(UUID versionId) {
       invalidVersions.add(versionId);
+    }
+
+    void throwOnFailedForVersion(UUID versionId) {
+      throwingOnFailedVersions.add(versionId);
     }
 
     List<UUID> appliedJobIds() {
@@ -401,6 +520,7 @@ class JobEventHandlingIT extends IntegrationTestBase {
       appliedJobIds.clear();
       failedCalls.clear();
       invalidVersions.clear();
+      throwingOnFailedVersions.clear();
     }
   }
 
@@ -420,8 +540,10 @@ class JobEventHandlingIT extends IntegrationTestBase {
         OutboxJobDispatcher dispatcher,
         ConfigurableRecognitionHandler handler,
         JobsProperties properties,
-        Clock clock) {
-      return new JobService(jobs, outbox, dispatcher, List.of(handler), properties, clock);
+        Clock clock,
+        PlatformTransactionManager txManager) {
+      return new JobService(
+          jobs, outbox, dispatcher, List.of(handler), properties, clock, txManager);
     }
   }
 }
