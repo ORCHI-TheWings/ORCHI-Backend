@@ -34,6 +34,18 @@
 - [x] 병합된 `main`에서 시나리오 83개 재실행 (Smoke·AI Smoke 포함)
 - [x] 전체 변경 최종 리뷰 (지적 반영 #27, 재리뷰 승인)
 
+후속 개선(리뷰에서 넘긴 low·우려 해소, 계획 `plan/orci-backend-hardening.md`). 체크 규칙은 위와 같다.
+
+| # | 작업 | 브랜치 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| H1 | 명세 동기화 v1.1 (ORCI-Docs PR #7·#8 반영, 계약 사본 일치) | `chore/docs-v1.1-sync` | [x] | [ ] | [ ] | [ ] | — |
+| H2 | L1 폐기된 버전의 진행 중 작업 취소, 닫힌 버전 결과 거부 | `fix/cancel-jobs-on-discard` | [ ] | [ ] | [ ] | [ ] | — |
+| H3 | L2 AI 이벤트 소비 루프 지수 백오프·로그 축소 | `fix/ai-consumer-backoff` | [ ] | [ ] | [ ] | [ ] | — |
+| H4 | L3 refresh 토큰을 보관 기준 시각 뒤에 삭제 | `fix/refresh-token-retention` | [ ] | [ ] | [ ] | [ ] | — |
+| H5 | C1 인식 중인 초안의 배포 거부(`409 VERSION_NOT_READY`) | `fix/publish-while-recognizing` | [ ] | [ ] | [ ] | [ ] | — |
+| H6 | C2 인식 결과 파트를 `scorePartId`로 대응 | `feat/recognition-part-mapping` | [ ] | [ ] | [ ] | [ ] | — |
+| H7 | 명세 동기화 v1.2 (C1·C2 명세 반영) | `chore/docs-v1.2-sync` | [ ] | [ ] | [ ] | [ ] | — |
+
 ## 1. 목표
 
 앱이 API 명세 v1.0의 81개 연산과 팀이 더한 전체 기간 연습시간 조회(D20), 합계 82개 연산을 `/api/v1`에서 명세대로 쓸 수 있게 한다. 인식 작업은 AI 연동 명세 계약 2대로 AI 서버의 큐에 보내고, 결과를 받아 마디·요소로 적재한다.
@@ -198,7 +210,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 | SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
-| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, 계약 사본 `src/test/resources/contract/openapi.yaml`은 ORCI-Docs `c722e4b`와 SG22·SG23 문구만큼 다르다. ORCI-Docs에 반영되면 사본을 원본과 같게 맞춘다 |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다 |
 
 ## 9. 알아 둘 위험
 
