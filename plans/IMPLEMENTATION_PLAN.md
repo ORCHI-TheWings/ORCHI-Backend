@@ -25,7 +25,7 @@
 | 9 | `feat/recognition-result` | [x] | [x] | [x] | [x] | #21 |
 | 10 | `feat/ai-queue-transport` | [x] | [x] | [x] | [x] | #22 |
 | 11 | `feat/annotations-accompaniment` | [x] | [x] | [x] | [x] | #23 |
-| 12 | `feat/processing-jobs-api` | [ ] | [ ] | [ ] | [ ] | — |
+| 12 | `feat/processing-jobs-api` | [x] | [ ] | [ ] | [ ] | — |
 | 13 | `feat/practice-sessions` | [ ] | [ ] | [ ] | [ ] | — |
 | 14 | `feat/retention-cleanup` | [ ] | [ ] | [ ] | [ ] | — |
 
