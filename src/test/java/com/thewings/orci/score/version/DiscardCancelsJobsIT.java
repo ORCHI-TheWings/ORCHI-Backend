@@ -39,6 +39,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -281,12 +282,75 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
   }
 
   /**
-   * F2: publishing a new version cancels active {@code RECOGNITION} jobs on the superseded version
-   * with {@code version_superseded} while leaving {@code PDF_EXPORT} and {@code ACCOMPANIMENT} jobs
-   * untouched, and any late {@code SUCCEEDED} event for that recognition job is ignored.
+   * Hardening AT-08 / C-C1: publishing a derived draft while its base-chain root is still
+   * recognizing fails with 409 VERSION_NOT_READY and leaves V1 and its active jobs intact.
    */
   @Test
-  void publishCancelsRecognitionOfSupersededVersion() throws Exception {
+  void publishBlockedWhileRootRecognizingLeavesJobsIntact() throws Exception {
+    Account leader = auth.newAccount("f2-blocked-leader");
+    UUID groupId = org.createOrchestra(leader, "F2-Blocked-G-" + Ids.next());
+    UUID scoreId = scores.createScore(leader, groupId, "F2-Blocked-Score");
+    scores.createScorePart(leader, scoreId, "Part 1");
+    UUID v1 = versions.createAndPublishFirst(leader, scoreId);
+
+    UUID v1AccompanimentJobId = jobService.latest(JobType.ACCOMPANIMENT, v1).orElseThrow().getId();
+    assertThat(jobService.get(v1AccompanimentJobId).getStatus()).isEqualTo(JobStatus.QUEUED);
+
+    UUID v1RecognitionJobId = jobService.submit(JobType.RECOGNITION, v1, leader.userId()).getId();
+    assertThat(jobService.get(v1RecognitionJobId).getStatus()).isEqualTo(JobStatus.QUEUED);
+
+    String pdfJobBody =
+        mvc.perform(
+                post("/api/v1/score-versions/" + v1 + "/processing-jobs")
+                    .with(bearer(leader.accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"jobType\":\"PDF_EXPORT\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.jobType").value("PDF_EXPORT"))
+            .andExpect(jsonPath("$.status").value("QUEUED"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    UUID v1PdfJobId = UUID.fromString(objectMapper.readTree(pdfJobBody).get("jobId").asString());
+
+    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
+    mvc.perform(
+            post("/api/v1/score-versions/" + v2 + "/publish").with(bearer(leader.accessToken())))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("VERSION_NOT_READY"))
+        .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-ready"));
+
+    assertThat(scoreVersions.findById(v1).orElseThrow().getVersionStatus())
+        .isEqualTo(VersionStatus.ACTIVE);
+    assertThat(scoreVersions.findById(v2).orElseThrow().getVersionStatus())
+        .isEqualTo(VersionStatus.DRAFT);
+
+    ProcessingJob recognitionAfter = jobService.get(v1RecognitionJobId);
+    assertThat(recognitionAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(recognitionAfter.getErrorCode()).isNull();
+    assertThat(recognitionAfter.getFinishedAt()).isNull();
+
+    ProcessingJob pdfAfter = jobService.get(v1PdfJobId);
+    assertThat(pdfAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(pdfAfter.getErrorCode()).isNull();
+    assertThat(pdfAfter.getFinishedAt()).isNull();
+
+    ProcessingJob accompanimentAfter = jobService.get(v1AccompanimentJobId);
+    assertThat(accompanimentAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(accompanimentAfter.getErrorCode()).isNull();
+    assertThat(accompanimentAfter.getFinishedAt()).isNull();
+
+    assertThat(jobService.list(v2, PageRequest.of(0, 10)).getContent()).isEmpty();
+  }
+
+  /**
+   * F2 / C-L1: {@link JobService#cancelActive(UUID, String, Set)} filtered to {@code RECOGNITION}
+   * fails only the active recognition job with {@code version_superseded}, leaves {@code
+   * PDF_EXPORT} and {@code ACCOMPANIMENT} jobs untouched, and causes a late {@code SUCCEEDED} event
+   * for the recognition job to be ignored with no measures persisted.
+   */
+  @Test
+  void cancelActiveWithTypeFilterFailsOnlyRecognition() throws Exception {
     Account leader = auth.newAccount("f2-supersede-leader");
     UUID groupId = org.createOrchestra(leader, "F2-Supersede-G-" + Ids.next());
     UUID scoreId = scores.createScore(leader, groupId, "F2-Supersede-Score");
@@ -318,13 +382,9 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     Artifact notation = NotationJsonFixtures.build(v1RecognitionJobId, v1, Ids.next(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, attemptPrefix, notation);
 
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
-    versions.publish(leader, v2);
-
-    assertThat(scoreVersions.findById(v1).orElseThrow().getVersionStatus())
-        .isEqualTo(VersionStatus.SUPERSEDED);
-    assertThat(scoreVersions.findById(v2).orElseThrow().getVersionStatus())
-        .isEqualTo(VersionStatus.ACTIVE);
+    int cancelled =
+        jobService.cancelActive(v1, JobService.VERSION_SUPERSEDED, Set.of(JobType.RECOGNITION));
+    assertThat(cancelled).isEqualTo(1);
 
     ProcessingJob recognitionAfter = jobService.get(v1RecognitionJobId);
     assertThat(recognitionAfter.getStatus()).isEqualTo(JobStatus.FAILED);

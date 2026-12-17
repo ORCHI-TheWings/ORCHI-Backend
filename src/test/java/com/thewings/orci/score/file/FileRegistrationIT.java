@@ -217,6 +217,7 @@ class FileRegistrationIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.downloadUrlExpiresAt").isString());
 
     // Also verify deriving from a published version copies ScoreFile rows sharing the same fileUri.
+    jobService.fail(jobs.get(0).getId(), "test_error");
     versions.publish(leader, versionId);
     UUID derivedWithFiles = versions.deriveDraft(leader, scoreId, versionId);
     mvc.perform(

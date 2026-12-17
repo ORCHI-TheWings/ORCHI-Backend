@@ -89,8 +89,8 @@ class SessionCreateIT extends IntegrationTestBase {
     UUID scoreR = scores.createScore(leader, partGroup, "ScoreR");
     final UUID partR = scores.createScorePart(leader, scoreR, "1st");
     UUID vr = versions.createFirstDraft(leader, scoreR);
-    jobService.submit(JobType.RECOGNITION, vr, null);
     versions.publish(leader, vr);
+    jobService.submit(JobType.RECOGNITION, vr, null);
 
     // ScoreA: READY ACTIVE version VA (part SPA) and open DRAFT version VD.
     UUID scoreA = scores.createScore(leader, partGroup, "ScoreA");
