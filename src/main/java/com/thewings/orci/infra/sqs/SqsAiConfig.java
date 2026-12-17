@@ -88,7 +88,6 @@ public class SqsAiConfig {
           jobQueue,
           jobService,
           clock,
-          properties.relayMaxPrepareFailures(),
           properties.relayBackoffInitial(),
           properties.relayBackoffMax());
     }

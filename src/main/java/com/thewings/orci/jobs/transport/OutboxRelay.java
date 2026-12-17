@@ -1,6 +1,5 @@
 package com.thewings.orci.jobs.transport;
 
-import com.thewings.orci.common.storage.StorageException;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
@@ -39,17 +38,16 @@ import org.springframework.transaction.support.TransactionTemplate;
  * (status, attempt)}. Per-row preparation backoff state is also kept in memory on the single
  * instance.
  *
- * <p>Failure handling distinguishes three classes:
+ * <p>Failure handling distinguishes three classes (AI integration specification §3.4, §5.3):
  *
  * <ul>
  *   <li>Permanent input-construction errors ({@link JobInputException}): transition the job to
  *       {@code FAILED} with the specification section 5.3 error code, mark the outbox row handled,
  *       and continue the batch.
- *   <li>Per-row transient preparation errors (such as {@link StorageException} when heading source
- *       objects): skip that row with capped exponential in-memory backoff, exclude backing-off rows
- *       from subsequent SQL claims so they cannot starve healthy jobs, and after {@code
- *       maxPrepareFailures} consecutive failures end the job {@code FAILED} ({@code storage_error}
- *       for storage errors, {@code invalid_request} otherwise) and mark the outbox row handled.
+ *   <li>Per-row transient preparation errors (such as storage outages while heading source
+ *       objects): never fail the job; keep the row unpublished with capped exponential in-memory
+ *       backoff and exclude backing-off rows from subsequent SQL claims so they never starve
+ *       healthy jobs. Once the transient error clears, the row publishes normally.
  *   <li>Queue send failures ({@link QueueException} or SQS client errors): leave the row
  *       unpublished and stop the current batch immediately.
  * </ul>
@@ -61,17 +59,11 @@ public class OutboxRelay {
   /** Maximum number of outbox rows claimed per {@link #relayOnce()} invocation. */
   public static final int BATCH_SIZE = 50;
 
-  /** Default consecutive preparation failures before failing a job permanently. */
-  public static final int DEFAULT_MAX_PREPARE_FAILURES = 5;
-
   /** Default initial backoff after the first transient preparation failure. */
   public static final Duration DEFAULT_BACKOFF_INITIAL = Duration.ofSeconds(2);
 
   /** Default upper cap for exponential per-row preparation backoff. */
   public static final Duration DEFAULT_BACKOFF_MAX = Duration.ofMinutes(1);
-
-  /** Spec §5.3 error code recorded when storage preparation errors exhaust the failure limit. */
-  public static final String STORAGE_ERROR_CODE = "storage_error";
 
   private static final int MAX_EXPONENT_SHIFT = 30;
 
@@ -81,15 +73,11 @@ public class OutboxRelay {
   private final JobQueue jobQueue;
   private final JobService jobService;
   private final Clock clock;
-  private final int maxPrepareFailures;
   private final Duration initialBackoff;
   private final Duration maxBackoff;
   private final ConcurrentHashMap<UUID, BackoffState> prepareBackoffs = new ConcurrentHashMap<>();
 
-  /**
-   * Creates a relay using default preparation failure limit ({@value
-   * #DEFAULT_MAX_PREPARE_FAILURES}) and backoff bounds ({@code 2s..1m}).
-   */
+  /** Creates a relay using default preparation backoff bounds ({@code 2s..1m}). */
   public OutboxRelay(
       NamedParameterJdbcTemplate jdbc,
       PlatformTransactionManager transactionManager,
@@ -104,14 +92,11 @@ public class OutboxRelay {
         jobQueue,
         jobService,
         clock,
-        DEFAULT_MAX_PREPARE_FAILURES,
         DEFAULT_BACKOFF_INITIAL,
         DEFAULT_BACKOFF_MAX);
   }
 
-  /**
-   * Creates a relay with explicit per-row preparation retry limit and exponential backoff bounds.
-   */
+  /** Creates a relay with explicit per-row exponential preparation backoff bounds. */
   public OutboxRelay(
       NamedParameterJdbcTemplate jdbc,
       PlatformTransactionManager transactionManager,
@@ -119,7 +104,6 @@ public class OutboxRelay {
       JobQueue jobQueue,
       JobService jobService,
       Clock clock,
-      int maxPrepareFailures,
       Duration initialBackoff,
       Duration maxBackoff) {
     this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
@@ -129,10 +113,6 @@ public class OutboxRelay {
     this.jobQueue = Objects.requireNonNull(jobQueue, "jobQueue");
     this.jobService = Objects.requireNonNull(jobService, "jobService");
     this.clock = Objects.requireNonNull(clock, "clock");
-    if (maxPrepareFailures < 1) {
-      throw new IllegalArgumentException("maxPrepareFailures must be >= 1");
-    }
-    this.maxPrepareFailures = maxPrepareFailures;
     this.initialBackoff = Objects.requireNonNull(initialBackoff, "initialBackoff");
     this.maxBackoff = Objects.requireNonNull(maxBackoff, "maxBackoff");
     if (initialBackoff.isZero() || initialBackoff.isNegative()) {
@@ -194,7 +174,7 @@ public class OutboxRelay {
       prepareBackoffs.remove(row.outboxId());
       return RowOutcome.FAILED_PERMANENT;
     } catch (RuntimeException exception) {
-      return handlePrepareFailure(row, exception);
+      return handleTransientPrepareFailure(row, exception);
     }
 
     try {
@@ -215,36 +195,19 @@ public class OutboxRelay {
     return RowOutcome.SENT;
   }
 
-  private RowOutcome handlePrepareFailure(OutboxRow row, RuntimeException exception) {
+  private RowOutcome handleTransientPrepareFailure(OutboxRow row, RuntimeException exception) {
     BackoffState previous = prepareBackoffs.get(row.outboxId());
     int failures = (previous == null ? 0 : previous.failures()) + 1;
-
-    if (failures >= maxPrepareFailures) {
-      String errorCode = resolvePrepareExhaustedErrorCode(exception);
-      LOG.error(
-          "Exhausted {}/{} preparation failures for outbox row {} (job {}); failing job with {}",
-          failures,
-          maxPrepareFailures,
-          row.outboxId(),
-          row.jobId(),
-          errorCode,
-          exception);
-      failJobAndMarkPublished(row.outboxId(), row.jobId(), errorCode);
-      prepareBackoffs.remove(row.outboxId());
-      return RowOutcome.FAILED_PERMANENT;
-    }
-
     Duration delay = computeBackoff(failures);
     Instant nextAttemptAt = clock.instant().plus(delay);
     prepareBackoffs.put(row.outboxId(), new BackoffState(failures, nextAttemptAt));
     LOG.warn(
-        "Transient error preparing outbox row {} for job {} attempt {} ({}/{} failures);"
-            + " skipping row and backing off for {}",
+        "Transient error preparing outbox row {} for job {} attempt {} (failure #{});"
+            + " keeping row unpublished and backing off for {}",
         row.outboxId(),
         row.jobId(),
         row.attempt(),
         failures,
-        maxPrepareFailures,
         delay,
         exception);
     return RowOutcome.PREPARE_BACKOFF;
@@ -267,17 +230,6 @@ public class OutboxRelay {
             ? maxMillis
             : Math.min(maxMillis, initialMillis * multiplier);
     return Duration.ofMillis(delayMillis);
-  }
-
-  private static String resolvePrepareExhaustedErrorCode(Throwable throwable) {
-    Throwable current = throwable;
-    while (current != null) {
-      if (current instanceof StorageException) {
-        return STORAGE_ERROR_CODE;
-      }
-      current = current.getCause();
-    }
-    return JobInputException.INVALID_REQUEST;
   }
 
   /**

@@ -48,6 +48,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -472,12 +473,13 @@ class OutboxRelayIT extends IntegrationTestBase {
   }
 
   /**
-   * A per-row preparation {@link StorageException} skips that row with exponential in-memory
-   * backoff, never blocks valid jobs in the same or subsequent ticks, and after the configured
-   * threshold fails the job with {@code storage_error} and marks the outbox row handled.
+   * Repeated per-row preparation {@link StorageException}s never fail the job: the job stays {@code
+   * QUEUED} at attempt 0 with an unpublished outbox row, backs off exponentially up to the cap
+   * without blocking later valid jobs in the same or subsequent ticks, and publishes once storage
+   * recovers.
    */
   @Test
-  void preparationStorageExceptionSkipsRowBacksOffAndFailsAfterThreshold() throws Exception {
+  void preparationStorageExceptionSkipsRowBacksOffAndRecoversWithoutFailingJob() throws Exception {
     Account leader = auth.newAccount("prep-backoff-leader");
     UUID groupId = org.createOrchestra(leader, "PrepBackoff-" + Ids.next());
 
@@ -505,6 +507,7 @@ class OutboxRelayIT extends IntegrationTestBase {
             .filter(source -> source.type() == JobType.RECOGNITION)
             .findFirst()
             .orElseThrow();
+    AtomicBoolean storageOutage = new AtomicBoolean(true);
     AtomicInteger badPrepAttempts = new AtomicInteger();
     JobInputSource flakySource =
         new JobInputSource() {
@@ -517,7 +520,9 @@ class OutboxRelayIT extends IntegrationTestBase {
           public Map<String, Object> input(UUID versionId) {
             if (badVersion.equals(versionId)) {
               badPrepAttempts.incrementAndGet();
-              throw new StorageException("403 Access Denied", null);
+              if (storageOutage.get()) {
+                throw new StorageException("temporary storage outage", null);
+              }
             }
             return realRecognitionSource.input(versionId);
           }
@@ -552,14 +557,14 @@ class OutboxRelayIT extends IntegrationTestBase {
             jobQueue,
             jobService,
             mutableClock,
-            3,
             Duration.ofSeconds(2),
-            Duration.ofSeconds(10));
+            Duration.ofSeconds(6));
 
-    // Tick 1 (t=0): badJob fails prep (1/3, backoff 2s) and does NOT block goodJob1 in same tick.
+    // Tick 1 (t=0): badJob fails prep (#1, backoff 2s) and does NOT block goodJob1 in same tick.
     assertThat(relay.relayOnce()).isEqualTo(1);
     assertThat(badPrepAttempts.get()).isEqualTo(1);
     assertThat(jobService.get(badJob.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(jobService.get(badJob.getId()).getAttempt()).isZero();
     assertThat(outboxRows(badJob.getId()).get(0).get("published_at")).isNull();
     assertThat(outboxRows(goodJob1.getId()).get(0).get("published_at")).isNotNull();
 
@@ -584,27 +589,52 @@ class OutboxRelayIT extends IntegrationTestBase {
         .isEqualTo(goodJob2.getId().toString());
     jobQueue.delete(QueueRole.RECOGNITION, tick2Messages.get(0).receiptHandle());
 
-    // Tick 3 (t=+2s, 2s backoff elapsed): badJob retried -> failure 2/3, exponential backoff 4s.
+    // Repeated failures (2s -> 4s -> 6s cap -> 6s cap) NEVER fail the job; row stays unpublished.
     fakeNow.set(NOW.plusSeconds(2));
     assertThat(relay.relayOnce()).isZero();
     assertThat(badPrepAttempts.get()).isEqualTo(2);
-    assertThat(jobService.get(badJob.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
 
-    // Tick 4 (t=+5s, inside 4s backoff until +6s): still excluded from claim.
+    // Still inside 4s backoff at t=+5s -> excluded.
     fakeNow.set(NOW.plusSeconds(5));
     assertThat(relay.relayOnce()).isZero();
     assertThat(badPrepAttempts.get()).isEqualTo(2);
 
-    // Tick 5 (t=+6s, 4s backoff elapsed): failure 3/3 reaches threshold -> FAILED storage_error.
+    // Failure #3 at t=+6s -> capped at 6s backoff (until t=+12s).
     fakeNow.set(NOW.plusSeconds(6));
     assertThat(relay.relayOnce()).isZero();
     assertThat(badPrepAttempts.get()).isEqualTo(3);
-    assertFailedAndHandled(badJob.getId(), OutboxRelay.STORAGE_ERROR_CODE);
 
-    // Tick 6 (t=+100s): handled row is never retried again.
-    fakeNow.set(NOW.plusSeconds(100));
+    // Still inside 6s cap at t=+11s -> excluded.
+    fakeNow.set(NOW.plusSeconds(11));
     assertThat(relay.relayOnce()).isZero();
     assertThat(badPrepAttempts.get()).isEqualTo(3);
+
+    // Failures #4..#6 continue backing off at cap without failing the job.
+    fakeNow.set(NOW.plusSeconds(12));
+    assertThat(relay.relayOnce()).isZero();
+    fakeNow.set(NOW.plusSeconds(18));
+    assertThat(relay.relayOnce()).isZero();
+    fakeNow.set(NOW.plusSeconds(24));
+    assertThat(relay.relayOnce()).isZero();
+    assertThat(badPrepAttempts.get()).isEqualTo(6);
+
+    ProcessingJob stillQueued = jobService.get(badJob.getId());
+    assertThat(stillQueued.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(stillQueued.getAttempt()).isZero();
+    assertThat(stillQueued.getErrorCode()).isNull();
+    assertThat(outboxRows(badJob.getId()).get(0).get("published_at")).isNull();
+
+    // Storage recovers -> next due tick (t=+30s) publishes badJob cleanly.
+    storageOutage.set(false);
+    fakeNow.set(NOW.plusSeconds(30));
+    assertThat(relay.relayOnce()).isEqualTo(1);
+    assertThat(outboxRows(badJob.getId()).get(0).get("published_at")).isNotNull();
+
+    List<QueueMessage> recovered = jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO);
+    assertThat(recovered).hasSize(1);
+    assertThat(objectMapper.readTree(recovered.get(0).body()).get("jobId").asString())
+        .isEqualTo(badJob.getId().toString());
+    jobQueue.delete(QueueRole.RECOGNITION, recovered.get(0).receiptHandle());
   }
 
   private void assertFailedAndHandled(UUID jobId, String expectedErrorCode) {

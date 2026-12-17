@@ -110,7 +110,7 @@ class JobEventCodecAndAiPropertiesTest {
           AiProperties props = context.getBean(AiProperties.class);
           assertThat(props.enabled()).isFalse();
           assertThat(props.route()).isEqualTo(AiRoute.DIRECT);
-          assertThat(props.sqs().endpoint()).isEqualTo(URI.create("http://localhost:9324"));
+          assertThat(props.sqs().endpoint()).isNull();
           assertThat(props.sqs().region()).isEqualTo("us-east-1");
           assertThat(props.sqs().accessKey()).isEqualTo("x");
           assertThat(props.sqs().secretKey()).isEqualTo("x");
@@ -120,7 +120,6 @@ class JobEventCodecAndAiPropertiesTest {
           assertThat(props.queues().recognition()).isEqualTo("orci-recognition-requests");
           assertThat(props.queues().events()).isEqualTo("orci-job-events");
           assertThat(props.relayInterval()).isEqualTo(Duration.ofSeconds(1));
-          assertThat(props.relayMaxPrepareFailures()).isEqualTo(5);
           assertThat(props.relayBackoffInitial()).isEqualTo(Duration.ofSeconds(2));
           assertThat(props.relayBackoffMax()).isEqualTo(Duration.ofMinutes(1));
           assertThat(props.watchdogInterval()).isEqualTo(Duration.ofMinutes(1));
@@ -188,14 +187,32 @@ class JobEventCodecAndAiPropertiesTest {
                   .isInstanceOf(BindValidationException.class);
             });
 
+    // Empty SQS endpoint is allowed when disabled (compose.yaml default), rejected when enabled.
     propertiesRunner
-        .withPropertyValues("orci.ai.relay-max-prepare-failures=0")
+        .withPropertyValues("orci.ai.enabled=false", "orci.ai.sqs.endpoint=")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context.getBean(AiProperties.class).sqs().endpoint()).isNull();
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.enabled=true", "orci.ai.sqs.endpoint=")
         .run(
             context -> {
               assertThat(context).hasFailed();
               assertThat(context.getStartupFailure())
                   .rootCause()
                   .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.enabled=true", "orci.ai.sqs.endpoint=http://elasticmq:9324")
+        .run(
+            context -> {
+              assertThat(context).hasNotFailed();
+              assertThat(context.getBean(AiProperties.class).sqs().endpoint())
+                  .isEqualTo(URI.create("http://elasticmq:9324"));
             });
 
     propertiesRunner

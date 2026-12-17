@@ -4,7 +4,6 @@ import com.thewings.orci.jobs.transport.AiRoute;
 import com.thewings.orci.jobs.transport.QueueRole;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.net.URI;
@@ -25,8 +24,6 @@ import org.springframework.validation.annotation.Validated;
  * @param sqs SQS broker connection and client timeout settings
  * @param queues queue names for restoration, recognition and events
  * @param relayInterval delay between outbox relay cycles (default {@code 1s})
- * @param relayMaxPrepareFailures consecutive per-row preparation failures before failing the job
- *     and marking the outbox row handled (default {@code 5})
  * @param relayBackoffInitial initial per-row backoff after a transient preparation failure (default
  *     {@code 2s})
  * @param relayBackoffMax maximum capped per-row preparation backoff (default {@code 1m})
@@ -42,7 +39,6 @@ public record AiProperties(
     @DefaultValue @Valid @NotNull Sqs sqs,
     @DefaultValue @Valid @NotNull Queues queues,
     @DefaultValue("1s") @NotNull Duration relayInterval,
-    @DefaultValue("5") @Min(1) int relayMaxPrepareFailures,
     @DefaultValue("2s") @NotNull Duration relayBackoffInitial,
     @DefaultValue("1m") @NotNull Duration relayBackoffMax,
     @DefaultValue("1m") @NotNull Duration watchdogInterval,
@@ -93,6 +89,23 @@ public record AiProperties(
   }
 
   /**
+   * Validates that {@code sqs.endpoint} is an absolute URI with a host whenever {@code
+   * orci.ai.enabled=true}; when disabled, an unset or empty endpoint (such as in {@code
+   * compose.yaml}) is allowed.
+   */
+  @AssertTrue(message = "sqs.endpoint must be configured as an absolute URI when enabled")
+  public boolean isEndpointConfiguredWhenEnabled() {
+    if (!enabled) {
+      return true;
+    }
+    return sqs != null
+        && sqs.endpoint() != null
+        && sqs.endpoint().isAbsolute()
+        && sqs.endpoint().getHost() != null
+        && !sqs.endpoint().getHost().isBlank();
+  }
+
+  /**
    * Validates that {@code sqs.apiCallAttemptTimeout} exceeds {@code eventWait} so SQS long polling
    * does not time out while waiting for events.
    */
@@ -107,7 +120,8 @@ public record AiProperties(
   /**
    * SQS client connection and timeout settings, {@code orci.ai.sqs.*}.
    *
-   * @param endpoint SQS endpoint URL (local ElasticMQ or deployment {@code https://queue.<domain>})
+   * @param endpoint SQS endpoint URL (local ElasticMQ or deployment {@code https://queue.<domain>};
+   *     may be empty/unset while {@code orci.ai.enabled=false})
    * @param region signing region
    * @param accessKey SQS access key (ElasticMQ ignores credentials; default {@code x})
    * @param secretKey SQS secret key (ElasticMQ ignores credentials; default {@code x})
@@ -116,7 +130,7 @@ public record AiProperties(
    *     must exceed {@code orci.ai.event-wait})
    */
   public record Sqs(
-      @DefaultValue("http://localhost:9324") @NotNull URI endpoint,
+      URI endpoint,
       @DefaultValue("us-east-1") @NotBlank String region,
       @DefaultValue("x") @NotBlank String accessKey,
       @DefaultValue("x") @NotBlank String secretKey,

@@ -117,7 +117,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | (`ORCI_UPLOAD_MAX_PDF_BYTES`) | `orci.upload.max-pdf-bytes` | `50MB` | PDF(`application/pdf`) 파일 크기 상한. PDF를 켠 경우 쪽수 한도(≤ 30쪽)는 업로드 시점이 아니라 인식 단계에서 검사합니다 |
 | `ORCI_AI_ENABLED` | `orci.ai.enabled` | `false` | AI 큐 릴레이·이벤트 소비자·감시 스케줄러 활성화 여부. `false`이면 큐 없이 기동하며 outbox 행만 쌓입니다 |
 | `ORCI_AI_ROUTE` | `orci.ai.route` | `DIRECT` | 인식 경로(`DIRECT`: 인식 큐, `RESTORE`: 복원 큐). MVP는 `DIRECT`만 사용합니다 |
-| `ORCI_AI_SQS_ENDPOINT` | `orci.ai.sqs.endpoint` | `http://localhost:9324` | SQS API 큐 브로커 주소 (로컬 ElasticMQ 또는 배포 `https://queue.<도메인>`) |
+| `ORCI_AI_SQS_ENDPOINT` | `orci.ai.sqs.endpoint` | `http://localhost:9324` (`compose.yaml`은 비어 있음) | SQS API 큐 브로커 주소. 로컬 JVM(`bootRun`)은 `http://localhost:9324`, 로컬 Compose(`compose.ai-local.yaml`)는 `http://elasticmq:9324`, 배포는 `https://queue.<도메인>`을 씁니다. `compose.yaml`에서는 컨테이너 내부 `localhost`가 앱 자신을 가리키지 않도록 기본 비워 두며 `ORCI_AI_ENABLED=true`일 때 반드시 지정해야 합니다 |
 | `ORCI_AI_SQS_REGION` | `orci.ai.sqs.region` | `us-east-1` | SQS 서명 리전 |
 | `ORCI_AI_SQS_ACCESS_KEY` / `ORCI_AI_SQS_SECRET_KEY` | `orci.ai.sqs.access-key` / `secret-key` | `x` / `x` | SQS 자격 증명 (ElasticMQ는 자격 증명을 검사하지 않습니다) |
 | `ORCI_AI_SQS_API_CALL_TIMEOUT` | `orci.ai.sqs.api-call-timeout` | `30s` | AWS SDK v2 `SqsClient` 전체 API 호출 제한 시간(재시도 포함, `api-call-attempt-timeout` 이상) |
@@ -126,8 +126,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `ORCI_AI_QUEUE_RECOGNITION` | `orci.ai.queues.recognition` | `orci-recognition-requests` | 인식 요청 큐 이름 |
 | `ORCI_AI_QUEUE_EVENTS` | `orci.ai.queues.events` | `orci-job-events` | 워커 이벤트 큐 이름 |
 | `ORCI_AI_RELAY_INTERVAL` | `orci.ai.relay-interval` | `1s` | outbox 릴레이 주기 |
-| `ORCI_AI_RELAY_MAX_PREPARE_FAILURES` | `orci.ai.relay-max-prepare-failures` | `5` | 행 단위 입력 준비 일시 오류(예: 저장소 접근 오류)가 연속으로 이 횟수에 닿으면 작업을 `FAILED`(`storage_error`, 그 밖의 준비 오류는 `invalid_request`)로 끝내고 outbox 행을 처리됨으로 표시 |
-| `ORCI_AI_RELAY_BACKOFF_INITIAL` | `orci.ai.relay-backoff-initial` | `2s` | 입력 준비 일시 오류 뒤 행별 지수 백오프 초기 대기 시간 |
+| `ORCI_AI_RELAY_BACKOFF_INITIAL` | `orci.ai.relay-backoff-initial` | `2s` | 입력 준비 일시 오류 뒤 행별 지수 백오프 초기 대기 시간 (작업을 실패시키지 않고 행을 미발행으로 유지) |
 | `ORCI_AI_RELAY_BACKOFF_MAX` | `orci.ai.relay-backoff-max` | `1m` | 입력 준비 일시 오류 뒤 행별 지수 백오프 최대 대기 시간 |
 | `ORCI_AI_WATCHDOG_INTERVAL` | `orci.ai.watchdog-interval` | `1m` | 작업 감시 스케줄러(`sweep`) 주기 |
 | `ORCI_AI_EVENT_WAIT` | `orci.ai.event-wait` | `20s` | 이벤트 큐 긴 폴링 대기 시간 (SQS 최대 `20s`) |
@@ -143,7 +142,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 
 ### 로컬 실행 (`compose.ai-local.yaml`)
 
-`compose.yaml`에는 배포 구성(PostgreSQL, MinIO, app)만 두고 큐 브로커는 넣지 않습니다. 로컬에서 ElasticMQ(`softwaremill/elasticmq-native:1.7.1`, 포트 `9324`)를 함께 띄우려면 `compose.ai-local.yaml` 오버레이를 씁니다.
+`compose.yaml`에는 배포 구성(PostgreSQL, MinIO, app)만 두고 큐 브로커는 넣지 않으며, `app` 컨테이너의 `ORCI_AI_SQS_ENDPOINT` 기본값은 비워 둡니다(컨테이너 안에서 `localhost`는 앱 자신을 가리키고, AI 연동은 기본 꺼짐). 로컬에서 ElasticMQ(`softwaremill/elasticmq-native:1.7.1`, 포트 `9324`)를 함께 띄우려면 `compose.ai-local.yaml` 오버레이를 씁니다(네트워크 내부 주소 `http://elasticmq:9324`를 자동 설정).
 
 ```bash
 # 1) 의존 컨테이너만 띄우고 로컬 JVM으로 실행
