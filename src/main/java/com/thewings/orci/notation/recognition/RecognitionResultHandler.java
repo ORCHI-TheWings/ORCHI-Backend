@@ -19,9 +19,12 @@ import com.thewings.orci.score.ScorePartRepository;
 import com.thewings.orci.score.ScoreVersionRepository;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -58,6 +61,8 @@ public class RecognitionResultHandler implements JobResultHandler {
   private static final int EXPECTED_SCHEMA_VERSION = 2;
   private static final int SHA256_HEX_LENGTH = 64;
   private static final int MAX_BEAT_OFFSET_SCALE = 6;
+  private static final int MAX_STABLE_KEY_UTF8_BYTES = 255;
+  private static final int MAX_JSONB_DEPTH = 64;
   private static final String USER_KEY_PREFIX = "usr-";
   private static final String NOTATION_FILENAME = "notation.json";
 
@@ -293,6 +298,7 @@ public class RecognitionResultHandler implements JobResultHandler {
         }
 
         String measureStableKey = requireJsonNonBlankString(measureNode, "stableKey");
+        validateStableKeyLength(measureStableKey, "Measure");
         if (measureStableKey.startsWith(USER_KEY_PREFIX)) {
           throw new ResultInvalidException(
               "Measure stableKey must not start with '%s': %s"
@@ -310,10 +316,11 @@ public class RecognitionResultHandler implements JobResultHandler {
           throw new ResultInvalidException(
               "Measure playOrder must be >= 1 for '%s': %d".formatted(measureStableKey, playOrder));
         }
+        JsonNode measureSourcePosition = requireJsonObject(measureNode, "sourcePosition");
         validateSourcePosition(
-            requireJsonObject(measureNode, "sourcePosition"),
-            pageFileOrders,
-            "measure '" + measureStableKey + "'");
+            measureSourcePosition, pageFileOrders, "measure '" + measureStableKey + "'");
+        validateJsonbSafe(
+            measureSourcePosition, "measure '" + measureStableKey + "' sourcePosition");
 
         JsonNode elementsNode = measureNode.get("elements");
         if (elementsNode == null || !elementsNode.isArray()) {
@@ -332,6 +339,7 @@ public class RecognitionResultHandler implements JobResultHandler {
           }
 
           String elementStableKey = requireJsonNonBlankString(elementNode, "stableKey");
+          validateStableKeyLength(elementStableKey, "Element");
           if (elementStableKey.startsWith(USER_KEY_PREFIX)) {
             throw new ResultInvalidException(
                 "Element stableKey must not start with '%s': %s"
@@ -351,12 +359,15 @@ public class RecognitionResultHandler implements JobResultHandler {
                     .formatted(measureStableKey, beatOffsetDecimal, previousBeatOffset));
           }
           previousBeatOffset = beatOffsetDecimal;
-          double beatOffset = beatOffsetDecimal.doubleValue();
-          double duration = requireJsonNonNegativeDouble(elementNode, "duration");
+          final double beatOffset = beatOffsetDecimal.doubleValue();
+          final double duration = requireJsonNonNegativeDouble(elementNode, "duration");
           JsonNode valuePayloadNode = requireJsonObject(elementNode, "valuePayload");
+          validateJsonbSafe(valuePayloadNode, "element '" + elementStableKey + "' valuePayload");
           JsonNode sourcePositionNode = requireJsonObject(elementNode, "sourcePosition");
           validateSourcePosition(
               sourcePositionNode, pageFileOrders, "element '" + elementStableKey + "'");
+          validateJsonbSafe(
+              sourcePositionNode, "element '" + elementStableKey + "' sourcePosition");
           RecognitionStatus recognitionStatus = parseRecognitionStatus(elementNode);
           validateOptionalConfidence(elementNode);
 
@@ -647,7 +658,7 @@ public class RecognitionResultHandler implements JobResultHandler {
     if (node == null || !node.isNumber()) {
       throw new ResultInvalidException(field + " must be a number");
     }
-    double value = node.doubleValue();
+    double value = node.decimalValue().doubleValue();
     if (!Double.isFinite(value) || value < 0.0) {
       throw new ResultInvalidException(field + " must be a finite number >= 0");
     }
@@ -663,7 +674,64 @@ public class RecognitionResultHandler implements JobResultHandler {
     if (text.isBlank()) {
       throw new ResultInvalidException(field + " must not be blank");
     }
+    validatePostgresSafeString(text, field);
     return text;
+  }
+
+  private static void validateStableKeyLength(String stableKey, String owner) {
+    if (stableKey.getBytes(StandardCharsets.UTF_8).length > MAX_STABLE_KEY_UTF8_BYTES) {
+      throw new ResultInvalidException(
+          "%s stableKey exceeds maximum length of %d UTF-8 bytes"
+              .formatted(owner, MAX_STABLE_KEY_UTF8_BYTES));
+    }
+  }
+
+  private static void validatePostgresSafeString(String text, String field) {
+    for (int i = 0; i < text.length(); i++) {
+      char ch = text.charAt(i);
+      if (ch == '\0') {
+        throw new ResultInvalidException(field + " must not contain NUL character");
+      }
+      if (Character.isHighSurrogate(ch)) {
+        if (i + 1 >= text.length() || !Character.isLowSurrogate(text.charAt(i + 1))) {
+          throw new ResultInvalidException(field + " contains an unpaired high surrogate");
+        }
+        i++;
+      } else if (Character.isLowSurrogate(ch)) {
+        throw new ResultInvalidException(field + " contains an unpaired low surrogate");
+      }
+    }
+  }
+
+  private static void validateJsonbSafe(JsonNode rootNode, String rootField) {
+    Deque<DepthNode> stack = new ArrayDeque<>();
+    stack.push(new DepthNode(rootNode, 0));
+    while (!stack.isEmpty()) {
+      DepthNode current = stack.pop();
+      if (current.depth() > MAX_JSONB_DEPTH) {
+        throw new ResultInvalidException(
+            "%s exceeds maximum nesting depth of %d".formatted(rootField, MAX_JSONB_DEPTH));
+      }
+      JsonNode node = current.node();
+      if (node.isString()) {
+        validatePostgresSafeString(node.asString(), rootField);
+      } else if (node.isNumber()) {
+        if (!Double.isFinite(node.decimalValue().doubleValue())) {
+          throw new ResultInvalidException(rootField + " contains a non-finite number");
+        }
+      } else if (node.isObject()) {
+        int nextDepth = current.depth() + 1;
+        for (Map.Entry<String, JsonNode> entry : node.properties()) {
+          validatePostgresSafeString(entry.getKey(), rootField + " key");
+          stack.push(new DepthNode(entry.getValue(), nextDepth));
+        }
+      } else if (node.isArray()) {
+        int nextDepth = current.depth() + 1;
+        for (JsonNode child : node) {
+          stack.push(new DepthNode(child, nextDepth));
+        }
+      }
+    }
   }
 
   private static UUID requireJsonUuid(JsonNode parent, String field) {
@@ -711,7 +779,7 @@ public class RecognitionResultHandler implements JobResultHandler {
     if (!confidence.isNumber()) {
       throw new ResultInvalidException("confidence must be a number or null");
     }
-    double value = confidence.doubleValue();
+    double value = confidence.decimalValue().doubleValue();
     if (!Double.isFinite(value) || value < 0.0 || value > 1.0) {
       throw new ResultInvalidException("confidence must be between 0 and 1: " + value);
     }
@@ -725,6 +793,8 @@ public class RecognitionResultHandler implements JobResultHandler {
       throw new IllegalStateException("SHA-256 algorithm unavailable", exception);
     }
   }
+
+  private record DepthNode(JsonNode node, int depth) {}
 
   private record EventMetadata(NotationRef notation, SummaryCounts summary) {}
 

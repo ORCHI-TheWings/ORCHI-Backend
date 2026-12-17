@@ -370,6 +370,151 @@ class RecognitionResultHandlerTest {
   }
 
   @Test
+  void rejectsNulSurrogatesOverlongStableKeyAndUnsafeJsonbValues() {
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    JobView job = runningJob(jobId, versionId, 1);
+    String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+
+    // 1. NUL in measure stableKey
+    ObjectNode nulMeasureKey = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) nulMeasureKey.get("parts").get(0).get("measures").get(0))
+        .put("stableKey", "m-0-1\u0000");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulMeasureKey, base.summary()));
+
+    // 2. NUL in element stableKey
+    ObjectNode nulElementKey = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) nulElementKey.get("parts").get(0).get("measures").get(0).get("elements").get(0))
+        .put("stableKey", "e-0-1-1\u0000");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulElementKey, base.summary()));
+
+    // 3. NUL in displayNumber
+    ObjectNode nulDisplayNumber = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) nulDisplayNumber.get("parts").get(0).get("measures").get(0))
+        .put("displayNumber", "1\u0000a");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulDisplayNumber, base.summary()));
+
+    // 4. NUL in nested valuePayload string value (inside object and array)
+    ObjectNode nulPayloadValue = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode payloadValueTarget =
+        (ObjectNode)
+            nulPayloadValue
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(1)
+                .get("valuePayload");
+    ((ObjectNode) payloadValueTarget.get("pitch")).put("step", "G\u0000");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulPayloadValue, base.summary()));
+
+    ObjectNode nulPayloadArray = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode payloadArrayTarget =
+        (ObjectNode)
+            nulPayloadArray
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("valuePayload");
+    payloadArrayTarget.putArray("tags").add("ok").add("bad\u0000tag");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulPayloadArray, base.summary()));
+
+    // 5. NUL in nested valuePayload object key
+    ObjectNode nulPayloadKey = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode payloadKeyTarget =
+        (ObjectNode)
+            nulPayloadKey
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("valuePayload");
+    payloadKeyTarget.put("k\u0000ey", "value");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulPayloadKey, base.summary()));
+
+    // 6. NUL in sourcePosition string value and key
+    ObjectNode nulSourcePosition = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode sourcePosTarget =
+        (ObjectNode)
+            nulSourcePosition
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("sourcePosition");
+    sourcePosTarget.put("note", "x\u0000y");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(nulSourcePosition, base.summary()));
+
+    // 7. Unpaired UTF-16 surrogate in displayNumber and valuePayload
+    ObjectNode unpairedSurrogate = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) unpairedSurrogate.get("parts").get(0).get("measures").get(0))
+        .put("displayNumber", "1\uD800");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(unpairedSurrogate, base.summary()));
+
+    // 8. Overlong stableKey (> 255 UTF-8 bytes)
+    ObjectNode overlongStableKey = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) overlongStableKey.get("parts").get(0).get("measures").get(0))
+        .put("stableKey", "m-" + "a".repeat(256));
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(overlongStableKey, base.summary()));
+
+    // 9. Excessive nesting depth in valuePayload (> 64)
+    ObjectNode deepPayload = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode cursor =
+        (ObjectNode)
+            deepPayload
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("valuePayload");
+    for (int d = 0; d < 70; d++) {
+      cursor = cursor.putObject("n");
+    }
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(deepPayload, base.summary()));
+
+    // 10. Non-finite/overflowing numeric literal inside valuePayload and duration
+    ObjectNode hugeNumberPayload = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode)
+            hugeNumberPayload
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("valuePayload"))
+        .put("overflow", new BigDecimal("1e500"));
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(hugeNumberPayload, base.summary()));
+
+    ObjectNode hugeDuration = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) hugeDuration.get("parts").get(0).get("measures").get(0).get("elements").get(0))
+        .put("duration", new BigDecimal("1e500"));
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(hugeDuration, base.summary()));
+  }
+
+  @Test
   void onFailedDeletesAllAttemptPrefixesBestEffortEvenWhenOneFails() {
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();

@@ -528,6 +528,144 @@ class RecognitionResultIT extends IntegrationTestBase {
     assertInvalidResultFailsCleanly(leader, d5, a5.toEventResult("wrong-bucket", p5));
   }
 
+  /**
+   * F11: NUL (\u0000) in stableKey, displayNumber, nested valuePayload or sourcePosition, and
+   * unpaired surrogates or overlong stableKey fail up front as FAILED result_invalid instead of
+   * escaping as a PostgreSQL rollback error. Valid supplementary Unicode (e.g. G-clef) persists.
+   */
+  @Test
+  void nulAndPostgresUnsafeStringsFailAsResultInvalidWithoutRollback() throws Exception {
+    Account leader = auth.newAccount("f11-leader");
+    String bucket = storageProperties.bucket();
+
+    // 1. NUL in measure stableKey
+    DraftFixture d1 = createRunningTwoPartDraft(leader, "F11-nul-mkey");
+    Artifact a1 = NotationJsonFixtures.twoPartStandard(d1.jobId(), d1.versionId(), d1.fileId());
+    ObjectNode n1 = NotationJsonFixtures.parseObject(a1.bytes());
+    ((ObjectNode) n1.get("parts").get(0).get("measures").get(0)).put("stableKey", "m-0-1\u0000");
+    Artifact m1 = NotationJsonFixtures.fromNode(n1, a1.summary());
+    String p1 = NotationJsonFixtures.attemptPrefix(d1.versionId(), d1.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p1, m1);
+    assertInvalidResultFailsCleanly(leader, d1, m1.toEventResult(bucket, p1));
+
+    // 2. NUL in element stableKey
+    DraftFixture d2 = createRunningTwoPartDraft(leader, "F11-nul-ekey");
+    Artifact a2 = NotationJsonFixtures.twoPartStandard(d2.jobId(), d2.versionId(), d2.fileId());
+    ObjectNode n2 = NotationJsonFixtures.parseObject(a2.bytes());
+    ((ObjectNode) n2.get("parts").get(0).get("measures").get(0).get("elements").get(0))
+        .put("stableKey", "e-0-1-1\u0000");
+    Artifact m2 = NotationJsonFixtures.fromNode(n2, a2.summary());
+    String p2 = NotationJsonFixtures.attemptPrefix(d2.versionId(), d2.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p2, m2);
+    assertInvalidResultFailsCleanly(leader, d2, m2.toEventResult(bucket, p2));
+
+    // 3. NUL in displayNumber
+    DraftFixture d3 = createRunningTwoPartDraft(leader, "F11-nul-disp");
+    Artifact a3 = NotationJsonFixtures.twoPartStandard(d3.jobId(), d3.versionId(), d3.fileId());
+    ObjectNode n3 = NotationJsonFixtures.parseObject(a3.bytes());
+    ((ObjectNode) n3.get("parts").get(0).get("measures").get(0)).put("displayNumber", "1\u0000");
+    Artifact m3 = NotationJsonFixtures.fromNode(n3, a3.summary());
+    String p3 = NotationJsonFixtures.attemptPrefix(d3.versionId(), d3.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p3, m3);
+    assertInvalidResultFailsCleanly(leader, d3, m3.toEventResult(bucket, p3));
+
+    // 4. NUL nested inside valuePayload (both object key and nested value)
+    DraftFixture d4 = createRunningTwoPartDraft(leader, "F11-nul-payload-val");
+    Artifact a4 = NotationJsonFixtures.twoPartStandard(d4.jobId(), d4.versionId(), d4.fileId());
+    ObjectNode n4 = NotationJsonFixtures.parseObject(a4.bytes());
+    ((ObjectNode)
+            n4.get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(1)
+                .get("valuePayload")
+                .get("pitch"))
+        .put("step", "G\u0000");
+    Artifact m4 = NotationJsonFixtures.fromNode(n4, a4.summary());
+    String p4 = NotationJsonFixtures.attemptPrefix(d4.versionId(), d4.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p4, m4);
+    assertInvalidResultFailsCleanly(leader, d4, m4.toEventResult(bucket, p4));
+
+    DraftFixture d5 = createRunningTwoPartDraft(leader, "F11-nul-payload-key");
+    Artifact a5 = NotationJsonFixtures.twoPartStandard(d5.jobId(), d5.versionId(), d5.fileId());
+    ObjectNode n5 = NotationJsonFixtures.parseObject(a5.bytes());
+    ((ObjectNode)
+            n5.get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("valuePayload"))
+        .put("bad\u0000key", "x");
+    Artifact m5 = NotationJsonFixtures.fromNode(n5, a5.summary());
+    String p5 = NotationJsonFixtures.attemptPrefix(d5.versionId(), d5.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p5, m5);
+    assertInvalidResultFailsCleanly(leader, d5, m5.toEventResult(bucket, p5));
+
+    // 5. NUL in sourcePosition and overlong stableKey
+    DraftFixture d6 = createRunningTwoPartDraft(leader, "F11-nul-sourcepos");
+    Artifact a6 = NotationJsonFixtures.twoPartStandard(d6.jobId(), d6.versionId(), d6.fileId());
+    ObjectNode n6 = NotationJsonFixtures.parseObject(a6.bytes());
+    ((ObjectNode)
+            n6.get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("sourcePosition"))
+        .put("meta", "a\u0000b");
+    Artifact m6 = NotationJsonFixtures.fromNode(n6, a6.summary());
+    String p6 = NotationJsonFixtures.attemptPrefix(d6.versionId(), d6.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p6, m6);
+    assertInvalidResultFailsCleanly(leader, d6, m6.toEventResult(bucket, p6));
+
+    DraftFixture d7 = createRunningTwoPartDraft(leader, "F11-long-key");
+    Artifact a7 = NotationJsonFixtures.twoPartStandard(d7.jobId(), d7.versionId(), d7.fileId());
+    ObjectNode n7 = NotationJsonFixtures.parseObject(a7.bytes());
+    ((ObjectNode) n7.get("parts").get(0).get("measures").get(0))
+        .put("stableKey", "m-" + "k".repeat(260));
+    Artifact m7 = NotationJsonFixtures.fromNode(n7, a7.summary());
+    String p7 = NotationJsonFixtures.attemptPrefix(d7.versionId(), d7.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p7, m7);
+    assertInvalidResultFailsCleanly(leader, d7, m7.toEventResult(bucket, p7));
+
+    // 6. Positive control: valid surrogate pair (musical G-clef U+1D11E) persists cleanly.
+    DraftFixture ok = createRunningTwoPartDraft(leader, "F11-valid-unicode");
+    Artifact baseOk = NotationJsonFixtures.twoPartStandard(ok.jobId(), ok.versionId(), ok.fileId());
+    ObjectNode nodeOk = NotationJsonFixtures.parseObject(baseOk.bytes());
+    ((ObjectNode)
+            nodeOk
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("valuePayload"))
+        .put("glyph", Character.toString(0x1D11E));
+    Artifact validUnicode = NotationJsonFixtures.fromNode(nodeOk, baseOk.summary());
+    String okPrefix = NotationJsonFixtures.attemptPrefix(ok.versionId(), ok.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, okPrefix, validUnicode);
+
+    Instant startedAt = NOW.plusSeconds(1);
+    assertThat(
+            jobService.onEvent(
+                succeededEvent(
+                    ok.jobId(),
+                    ok.versionId(),
+                    1,
+                    startedAt,
+                    startedAt.plusSeconds(10),
+                    validUnicode.toEventResult(bucket, okPrefix))))
+        .isEqualTo(EventResult.APPLIED);
+    assertThat(jobService.get(ok.jobId()).getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+    assertThat(measures.countByVersionId(ok.versionId())).isEqualTo(6L);
+  }
+
   private void assertInvalidResultFailsCleanly(
       Account leader, DraftFixture draft, Map<String, Object> result) throws Exception {
     List<Map<String, Object>> outboxBefore = outboxRows(draft.jobId());
