@@ -27,12 +27,12 @@
 | 11 | `feat/annotations-accompaniment` | [x] | [x] | [x] | [x] | #23 |
 | 12 | `feat/processing-jobs-api` | [x] | [x] | [x] | [x] | #24 |
 | 13 | `feat/practice-sessions` | [x] | [x] | [x] | [x] | #25 |
-| 14 | `feat/retention-cleanup` | [x] | [ ] | [ ] | [ ] | — |
+| 14 | `feat/retention-cleanup` | [x] | [x] | [x] | [x] | #26 |
 
 마무리:
 
-- [ ] 병합된 `main`에서 시나리오 83개 재실행
-- [ ] 전체 변경 최종 리뷰
+- [x] 병합된 `main`에서 시나리오 83개 재실행 (Smoke·AI Smoke 포함)
+- [x] 전체 변경 최종 리뷰 (지적 반영 #27, 재리뷰 승인)
 
 ## 1. 목표
 
