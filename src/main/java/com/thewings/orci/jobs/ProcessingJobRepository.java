@@ -20,6 +20,19 @@ public interface ProcessingJobRepository extends JpaRepository<ProcessingJob, UU
   @Query("select j from ProcessingJob j where j.id = :jobId")
   Optional<ProcessingJob> findByIdForUpdate(UUID jobId);
 
+  /**
+   * Locks and returns all {@code QUEUED} or {@code RUNNING} jobs on {@code versionId} in ascending
+   * ID order until the surrounding transaction commits or rolls back.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "select j from ProcessingJob j"
+          + " where j.versionId = :versionId"
+          + " and j.status in (com.thewings.orci.jobs.JobStatus.QUEUED,"
+          + " com.thewings.orci.jobs.JobStatus.RUNNING)"
+          + " order by j.id asc")
+  List<ProcessingJob> findActiveByVersionIdOrderByIdAscForUpdate(UUID versionId);
+
   /** Returns the most recently requested job of {@code jobType} on {@code versionId}. */
   Optional<ProcessingJob> findFirstByVersionIdAndJobTypeOrderByRequestedAtDescIdDesc(
       UUID versionId, JobType jobType);

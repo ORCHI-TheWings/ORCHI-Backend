@@ -40,6 +40,9 @@ public class JobService {
    */
   public static final String TIMEOUT_ERROR_CODE = "timeout";
 
+  /** Error code recorded when an active job is cancelled because its version was discarded. */
+  public static final String VERSION_DISCARDED = "version_discarded";
+
   private final ProcessingJobRepository jobs;
   private final JobOutboxRepository outbox;
   private final JobDispatcher dispatcher;
@@ -180,6 +183,30 @@ public class JobService {
       return;
     }
     applyFail(job, errorCode, clock.instant());
+  }
+
+  /**
+   * Cancels all {@code QUEUED} and {@code RUNNING} jobs on {@code versionId} by locking them with
+   * {@code FOR UPDATE}, transitioning each to terminal {@code FAILED} with {@code errorCode}, and
+   * invoking {@link JobResultHandler#onFailed} in the same transaction.
+   *
+   * @param versionId score version whose active jobs should be cancelled
+   * @param errorCode terminal error code recorded on each cancelled job
+   * @return number of jobs cancelled
+   */
+  @Transactional
+  public int cancelActive(UUID versionId, String errorCode) {
+    Objects.requireNonNull(versionId, "versionId");
+    Objects.requireNonNull(errorCode, "errorCode");
+    List<ProcessingJob> active = jobs.findActiveByVersionIdOrderByIdAscForUpdate(versionId);
+    if (active.isEmpty()) {
+      return 0;
+    }
+    Instant now = clock.instant();
+    for (ProcessingJob job : active) {
+      applyFail(job, errorCode, now);
+    }
+    return active.size();
   }
 
   /**

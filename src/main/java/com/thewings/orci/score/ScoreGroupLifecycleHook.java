@@ -2,6 +2,7 @@ package com.thewings.orci.score;
 
 import com.thewings.orci.common.error.ApiErrorCode;
 import com.thewings.orci.common.error.DomainException;
+import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.org.GroupStatus;
 import com.thewings.orci.org.PartGroup;
 import com.thewings.orci.org.PartGroupRepository;
@@ -9,6 +10,7 @@ import com.thewings.orci.org.spi.GroupLifecycleHook;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
@@ -31,12 +33,17 @@ class ScoreGroupLifecycleHook implements GroupLifecycleHook {
   private final PartGroupRepository groups;
   private final ScoreRepository scores;
   private final ScoreVersionRepository versions;
+  private final JobService jobService;
 
   ScoreGroupLifecycleHook(
-      PartGroupRepository groups, ScoreRepository scores, ScoreVersionRepository versions) {
+      PartGroupRepository groups,
+      ScoreRepository scores,
+      ScoreVersionRepository versions,
+      JobService jobService) {
     this.groups = groups;
     this.scores = scores;
     this.versions = versions;
+    this.jobService = jobService;
   }
 
   /**
@@ -84,8 +91,9 @@ class ScoreGroupLifecycleHook implements GroupLifecycleHook {
   }
 
   /**
-   * Discards every non-discarded version of every score owned by {@code groupId} at {@code at};
-   * already-discarded versions keep their original {@code statusChangedAt}.
+   * Discards every non-discarded version of every score owned by {@code groupId} at {@code at} and
+   * cancels active jobs on every version that transitions to {@code DISCARDED}; already-discarded
+   * versions keep their original {@code statusChangedAt}.
    */
   @Override
   @Transactional
@@ -95,12 +103,18 @@ class ScoreGroupLifecycleHook implements GroupLifecycleHook {
     if (scoreIds.isEmpty()) {
       return;
     }
+    List<UUID> discardedVersionIds = new ArrayList<>();
     for (ScoreVersion version : versions.findByScoreIdIn(scoreIds)) {
       if (version.getVersionStatus() != VersionStatus.DISCARDED) {
         version.discard(at);
+        discardedVersionIds.add(version.getId());
       }
     }
     versions.flush();
+    discardedVersionIds.sort(Comparator.naturalOrder());
+    for (UUID versionId : discardedVersionIds) {
+      jobService.cancelActive(versionId, JobService.VERSION_DISCARDED);
+    }
   }
 
   private List<UUID> activeSubtreeGroupIds(UUID groupId) {

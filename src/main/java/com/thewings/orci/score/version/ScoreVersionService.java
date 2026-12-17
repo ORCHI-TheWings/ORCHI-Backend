@@ -229,7 +229,8 @@ public class ScoreVersionService {
   }
 
   /**
-   * Discards a {@code DRAFT} version ({@code AUTHOR(v) ∨ ABOVE_AUTHOR(v)}).
+   * Discards a {@code DRAFT} version ({@code AUTHOR(v) ∨ ABOVE_AUTHOR(v)}) and cancels any active
+   * jobs on it with {@link JobService#VERSION_DISCARDED}.
    *
    * @throws DomainException {@code 409 NOT_DRAFT} when the version is not a {@code DRAFT}
    */
@@ -243,6 +244,7 @@ public class ScoreVersionService {
     }
     version.discard(clock.instant());
     versions.flush();
+    jobService.cancelActive(version.getId(), JobService.VERSION_DISCARDED);
     return toResponse(version);
   }
 
