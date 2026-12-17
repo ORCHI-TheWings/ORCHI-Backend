@@ -123,7 +123,9 @@ class OutboxRelayIT extends IntegrationTestBase {
     Account leader = auth.newAccount("at78-leader");
     UUID groupId = org.createOrchestra(leader, "AT78-" + Ids.next());
     UUID score1 = scores.createScore(leader, groupId, "Score1");
+    scores.createScorePart(leader, score1, "Part 1");
     UUID score2 = scores.createScore(leader, groupId, "Score2");
+    scores.createScorePart(leader, score2, "Part 1");
     UUID v1 = createDraft(leader, score1);
     final UUID v2 = createDraft(leader, score2);
 
@@ -228,6 +230,7 @@ class OutboxRelayIT extends IntegrationTestBase {
     Account leader = auth.newAccount("at79-leader");
     UUID groupId = org.createOrchestra(leader, "AT79-" + Ids.next());
     UUID scoreId = scores.createScore(leader, groupId, "Score");
+    scores.createScorePart(leader, scoreId, "Part 1");
     UUID versionId = createDraft(leader, scoreId);
     registerPng(leader, versionId, 1000);
     ProcessingJob job = jobService.latest(JobType.RECOGNITION, versionId).orElseThrow();
@@ -336,7 +339,7 @@ class OutboxRelayIT extends IntegrationTestBase {
         Ids.next(),
         multiFileVersion,
         extraKey);
-    ProcessingJob multiFileJob =
+    final ProcessingJob multiFileJob =
         jobService.latest(JobType.RECOGNITION, multiFileVersion).orElseThrow();
 
     // 5) Unsupported job type with no JobInputSource / queue -> FAILED invalid_request.
@@ -352,7 +355,9 @@ class OutboxRelayIT extends IntegrationTestBase {
         Timestamp.from(NOW));
 
     // 6) Valid job queued AFTER all five broken jobs -> must still be published in the same batch.
-    UUID validVersion = createDraft(leader, scores.createScore(leader, groupId, "ValidAfterBad"));
+    UUID validScore = scores.createScore(leader, groupId, "ValidAfterBad");
+    scores.createScorePart(leader, validScore, "Part 1");
+    UUID validVersion = createDraft(leader, validScore);
     registerPng(leader, validVersion, 1000);
     ProcessingJob validJob = jobService.latest(JobType.RECOGNITION, validVersion).orElseThrow();
 
@@ -400,9 +405,15 @@ class OutboxRelayIT extends IntegrationTestBase {
     Account leader = auth.newAccount("stop-batch-leader");
     UUID groupId = org.createOrchestra(leader, "StopBatch-" + Ids.next());
 
-    UUID v1 = createDraft(leader, scores.createScore(leader, groupId, "Batch1"));
-    UUID v2 = createDraft(leader, scores.createScore(leader, groupId, "Batch2"));
-    UUID v3 = createDraft(leader, scores.createScore(leader, groupId, "Batch3"));
+    UUID batch1Score = scores.createScore(leader, groupId, "Batch1");
+    scores.createScorePart(leader, batch1Score, "Part 1");
+    UUID v1 = createDraft(leader, batch1Score);
+    UUID batch2Score = scores.createScore(leader, groupId, "Batch2");
+    scores.createScorePart(leader, batch2Score, "Part 1");
+    UUID v2 = createDraft(leader, batch2Score);
+    UUID batch3Score = scores.createScore(leader, groupId, "Batch3");
+    scores.createScorePart(leader, batch3Score, "Part 1");
+    UUID v3 = createDraft(leader, batch3Score);
     registerPng(leader, v1, 1000);
     registerPng(leader, v2, 1000);
     registerPng(leader, v3, 1000);
@@ -483,9 +494,15 @@ class OutboxRelayIT extends IntegrationTestBase {
     Account leader = auth.newAccount("prep-backoff-leader");
     UUID groupId = org.createOrchestra(leader, "PrepBackoff-" + Ids.next());
 
-    UUID badVersion = createDraft(leader, scores.createScore(leader, groupId, "BadStorage"));
-    UUID goodVersion1 = createDraft(leader, scores.createScore(leader, groupId, "Good1"));
-    final UUID goodVersion2 = createDraft(leader, scores.createScore(leader, groupId, "Good2"));
+    UUID badScore = scores.createScore(leader, groupId, "BadStorage");
+    scores.createScorePart(leader, badScore, "Part 1");
+    UUID badVersion = createDraft(leader, badScore);
+    UUID goodScore1 = scores.createScore(leader, groupId, "Good1");
+    scores.createScorePart(leader, goodScore1, "Part 1");
+    UUID goodVersion1 = createDraft(leader, goodScore1);
+    UUID goodScore2 = scores.createScore(leader, groupId, "Good2");
+    scores.createScorePart(leader, goodScore2, "Part 1");
+    final UUID goodVersion2 = createDraft(leader, goodScore2);
     registerPng(leader, badVersion, 1000);
     registerPng(leader, goodVersion1, 1000);
 
@@ -706,6 +723,28 @@ class OutboxRelayIT extends IntegrationTestBase {
     assertThat(part1.get("name").asString()).isEqualTo("Violin");
 
     jobQueue.delete(QueueRole.RECOGNITION, messages.get(0).receiptHandle());
+  }
+
+  /**
+   * F4 / AI spec §5.1: a score with zero {@code ScorePart} rows fails its recognition job
+   * permanently with {@code invalid_request} instead of publishing an empty {@code payload.parts}.
+   */
+  @Test
+  void recognitionWithoutPartsFailsWithoutPublishing() throws Exception {
+    Account leader = auth.newAccount("f4-no-parts-leader");
+    UUID groupId = org.createOrchestra(leader, "F4NoParts-" + Ids.next());
+    UUID scoreId = scores.createScore(leader, groupId, "NoPartsScore");
+    UUID versionId = createDraft(leader, scoreId);
+
+    registerPng(leader, versionId, 1024);
+    ProcessingJob job = jobService.latest(JobType.RECOGNITION, versionId).orElseThrow();
+
+    OutboxRelay relay = relayFor(AiRoute.DIRECT, jobQueue);
+    assertThat(relay.relayOnce()).isZero();
+
+    assertFailedAndHandled(job.getId(), JobInputException.INVALID_REQUEST);
+    assertThat(jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO)).isEmpty();
+    assertThat(jobQueue.receive(QueueRole.RESTORATION, 10, Duration.ZERO)).isEmpty();
   }
 
   private void assertFailedAndHandled(UUID jobId, String expectedErrorCode) {

@@ -28,9 +28,9 @@ import org.springframework.stereotype.Component;
  * integration specification section 5.1, Contract C-C2).
  *
  * <p>Enforces contract 2 preconditions before publishing: exactly one source file, existing object
- * in storage with positive byte size, and {@code image/jpeg} or {@code image/png} content type.
- * Permanent violations throw {@link JobInputException} with the matching section 5.3 error code;
- * transient storage I/O errors propagate as {@link
+ * in storage with positive byte size, {@code image/jpeg} or {@code image/png} content type, and at
+ * least one {@link ScorePart}. Permanent violations throw {@link JobInputException} with the
+ * matching section 5.3 error code; transient storage I/O errors propagate as {@link
  * com.thewings.orci.common.storage.StorageException}.
  */
 @Component
@@ -133,6 +133,10 @@ public class RecognitionInputSource implements JobInputSource {
                     new JobInputException(
                         JobInputException.INVALID_REQUEST, "ScoreVersion not found: " + versionId));
     List<ScorePart> scorePartList = scoreParts.findByScoreIdOrderByIdAsc(scoreId);
+    if (scorePartList.isEmpty()) {
+      throw new JobInputException(
+          JobInputException.INVALID_REQUEST, "Score " + scoreId + " has no parts");
+    }
     List<Map<String, Object>> parts = new ArrayList<>(scorePartList.size());
     for (int partIndex = 0; partIndex < scorePartList.size(); partIndex++) {
       ScorePart scorePart = scorePartList.get(partIndex);
