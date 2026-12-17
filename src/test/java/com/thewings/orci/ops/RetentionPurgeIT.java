@@ -7,8 +7,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.thewings.orci.account.retention.AccountPurgeStep;
 import com.thewings.orci.common.id.Ids;
 import com.thewings.orci.common.json.JsonPayloads;
+import com.thewings.orci.common.retention.PurgeStep;
 import com.thewings.orci.common.storage.ObjectStore;
 import com.thewings.orci.infra.s3.StorageProperties;
 import com.thewings.orci.jobs.EventResult;
@@ -28,6 +30,7 @@ import com.thewings.orci.notation.accompaniment.AccompanimentPartRepository;
 import com.thewings.orci.score.ScoreFile;
 import com.thewings.orci.score.ScoreFileRepository;
 import com.thewings.orci.score.ScoreVersionTestHelper;
+import com.thewings.orci.score.retention.ScorePurgeStep;
 import com.thewings.orci.support.AccompanimentFixtures;
 import com.thewings.orci.support.AuthFixtures;
 import com.thewings.orci.support.AuthFixtures.Account;
@@ -49,6 +52,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -58,6 +65,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,6 +73,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import software.amazon.awssdk.services.s3.S3Client;
 import tools.jackson.databind.JsonNode;
@@ -74,6 +83,7 @@ import tools.jackson.databind.ObjectMapper;
  * AT-64, AT-65, AT-66, AT-67 and AT-83: 14-day retention cleanup across all packages and object
  * storage.
  */
+@TestPropertySource(properties = "orci.ops.scheduling-enabled=false")
 class RetentionPurgeIT extends IntegrationTestBase {
 
   private static final byte[] PNG_SIGNATURE =
@@ -93,6 +103,12 @@ class RetentionPurgeIT extends IntegrationTestBase {
   @Autowired JobService jobService;
   @Autowired JsonPayloads jsonPayloads;
   @Autowired NamedParameterJdbcTemplate jdbc;
+  @Autowired DataSource dataSource;
+  @Autowired Clock clock;
+  @Autowired RetentionProperties retentionProperties;
+  @Autowired PgAdvisoryLock advisoryLock;
+  @Autowired ScorePurgeStep scorePurgeStep;
+  @Autowired AccountPurgeStep accountPurgeStep;
   @Autowired RetentionCleanupJob retentionCleanupJob;
 
   AuthFixtures auth;
@@ -550,34 +566,58 @@ class RetentionPurgeIT extends IntegrationTestBase {
 
     final String activeLeaderRefreshHash = AuthFixtures.refreshTokenHash(leader.refreshToken());
 
+    // Record W's and X's feedback and report IDs before purge for direct PK assertions.
+    final List<UUID> feedbackIdsW =
+        jdbc.queryForList(
+            "SELECT cf.feedback_id FROM comprehensive_feedback cf"
+                + " JOIN practice_run pr ON cf.run_id = pr.run_id"
+                + " WHERE pr.session_id IN (:s1, :s2)",
+            new MapSqlParameterSource().addValue("s1", sessionW1).addValue("s2", sessionW2),
+            UUID.class);
+    final List<UUID> reportIdsW =
+        jdbc.queryForList(
+            "SELECT report_id FROM practice_report WHERE session_id IN (:s1, :s2)",
+            new MapSqlParameterSource().addValue("s1", sessionW1).addValue("s2", sessionW2),
+            UUID.class);
+    final List<UUID> feedbackIdsX =
+        jdbc.queryForList(
+            "SELECT cf.feedback_id FROM comprehensive_feedback cf"
+                + " JOIN practice_run pr ON cf.run_id = pr.run_id"
+                + " WHERE pr.session_id = :id",
+            new MapSqlParameterSource("id", sessionX),
+            UUID.class);
+    final List<UUID> reportIdsX =
+        jdbc.queryForList(
+            "SELECT report_id FROM practice_report WHERE session_id = :id",
+            new MapSqlParameterSource("id", sessionX),
+            UUID.class);
+
     // Sanity checks before purge.
     assertThat(count("practice_session", "user_id = :id", userW.userId())).isEqualTo(2L);
     assertThat(count("practice_run", "session_id IN (:s1, :s2)", sessionW1, sessionW2))
         .isEqualTo(2L);
-    assertThat(count("practice_report", "session_id IN (:s1, :s2)", sessionW1, sessionW2))
-        .isEqualTo(2L);
+    assertThat(feedbackIdsW).hasSize(2);
+    assertThat(reportIdsW).hasSize(2);
+    assertThat(feedbackIdsX).hasSize(1);
+    assertThat(reportIdsX).hasSize(1);
     assertThat(countByHash(revokedHash)).isEqualTo(1L);
     assertThat(countByHash(expiredHash)).isEqualTo(1L);
 
     retentionCleanupJob.runOnce();
 
-    // W's sessions, runs, feedbacks and reports are gone; W's User row stays.
+    // W's sessions, runs, feedbacks and reports are gone (direct PK checks independent of
+    // sessions/runs); W's User row stays.
     assertThat(count("practice_session", "user_id = :id", userW.userId())).isZero();
     assertThat(count("practice_run", "session_id IN (:s1, :s2)", sessionW1, sessionW2)).isZero();
-    assertThat(
-            count(
-                "comprehensive_feedback",
-                "run_id IN (SELECT run_id FROM practice_run WHERE session_id IN (:s1, :s2))",
-                sessionW1,
-                sessionW2))
-        .isZero();
-    assertThat(count("practice_report", "session_id IN (:s1, :s2)", sessionW1, sessionW2)).isZero();
+    assertThat(countByIds("comprehensive_feedback", "feedback_id", feedbackIdsW)).isZero();
+    assertThat(countByIds("practice_report", "report_id", reportIdsW)).isZero();
     assertThat(count("users", "user_id = :id", userW.userId())).isEqualTo(1L);
 
     // X's session, run, feedback and report stay.
     assertThat(count("practice_session", "session_id = :id", sessionX)).isEqualTo(1L);
     assertThat(count("practice_run", "session_id = :id", sessionX)).isEqualTo(1L);
-    assertThat(count("practice_report", "session_id = :id", sessionX)).isEqualTo(1L);
+    assertThat(countByIds("comprehensive_feedback", "feedback_id", feedbackIdsX)).isEqualTo(1L);
+    assertThat(countByIds("practice_report", "report_id", reportIdsX)).isEqualTo(1L);
 
     // T-15d withdrawn membership purged; T-13d stays.
     assertThat(count("membership", "membership_id = :id", m15Id)).isZero();
@@ -783,6 +823,118 @@ class RetentionPurgeIT extends IntegrationTestBase {
     assertThat(objectStore.head(freshPdfKey)).isPresent();
   }
 
+  /**
+   * Fault isolation &amp; FK guard: a throwing {@link PurgeStep} does not stop subsequent steps
+   * (such as {@link AccountPurgeStep} deleting expired tokens), and {@link ScorePurgeStep} skips
+   * expired versions that still have {@code measure} or {@code processing_job} rows rather than
+   * failing with an FK violation.
+   */
+  @Test
+  void failingStepDoesNotStopLaterStepsAndScoreSkipsVersionsWithChildren() throws Exception {
+    Account leader = auth.newAccount("fault-leader");
+    UUID groupId = org.createOrchestra(leader, "Fault-Orch");
+    UUID scoreId = scores.createScore(leader, groupId, "Fault-Score");
+    UUID partId = scores.createScorePart(leader, scoreId, "Horn");
+
+    // Expired discarded draft still holding measure and processing_job rows.
+    UUID draftWithChildren = versions.createFirstDraft(leader, scoreId);
+    recognition.complete(
+        draftWithChildren,
+        Spec.of(
+            MeasureSpec.of(
+                partId,
+                "fm-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "fe-1", 0.0, 1.0, Map.of("pitch", "G4"), RecognitionStatus.RECOGNIZED))));
+    versions.discard(leader, draftWithChildren);
+    setVersionStatusChangedAt(draftWithChildren, NOW.minus(Duration.ofDays(15)));
+
+    // Expired refresh token that AccountPurgeStep must still delete even after an earlier failure.
+    AuthFixtures.Tokens expiredPair = auth.login(leader.email(), leader.password());
+    final String expiredHash = AuthFixtures.refreshTokenHash(expiredPair.refreshToken());
+    jdbc.update(
+        "UPDATE refresh_token SET expires_at = :expiredAt WHERE token_hash = :hash",
+        new MapSqlParameterSource()
+            .addValue(
+                "expiredAt",
+                OffsetDateTime.ofInstant(NOW.minus(Duration.ofHours(2)), ZoneOffset.UTC))
+            .addValue("hash", expiredHash));
+
+    PurgeStep failingNotationStep =
+        new PurgeStep() {
+          @Override
+          public int order() {
+            return 200;
+          }
+
+          @Override
+          public void purge(Instant cutoff) {
+            throw new IllegalStateException("simulated step failure");
+          }
+        };
+
+    // Run without JobsPurgeStep and with failingNotationStep so measure + processing_job remain
+    // when ScorePurgeStep runs, followed by AccountPurgeStep.
+    RetentionCleanupJob isolatedJob =
+        new RetentionCleanupJob(
+            List.of(failingNotationStep, scorePurgeStep, accountPurgeStep),
+            retentionProperties,
+            clock,
+            advisoryLock);
+    isolatedJob.runOnce();
+
+    // ScorePurgeStep safely skipped the version that still had measure/processing_job children.
+    assertThat(count("score_version", "version_id = :id", draftWithChildren)).isEqualTo(1L);
+    // Later AccountPurgeStep still ran and purged the expired refresh token.
+    assertThat(countByHash(expiredHash)).isZero();
+
+    // Clean up with the full retention job so this test leaves no expired rows behind.
+    retentionCleanupJob.runOnce();
+    assertThat(count("score_version", "version_id = :id", draftWithChildren)).isZero();
+  }
+
+  /**
+   * Multi-instance coordination: when another PostgreSQL session holds the retention advisory lock,
+   * {@code runOnce()} skips without purging and runs normally once the lock is released.
+   */
+  @Test
+  void skipsRunWhenAdvisoryLockHeldByAnotherConnection() throws Exception {
+    Account leader = auth.newAccount("lock-ret-leader");
+    AuthFixtures.Tokens expiredPair = auth.login(leader.email(), leader.password());
+    final String expiredHash = AuthFixtures.refreshTokenHash(expiredPair.refreshToken());
+    jdbc.update(
+        "UPDATE refresh_token SET expires_at = :expiredAt WHERE token_hash = :hash",
+        new MapSqlParameterSource()
+            .addValue(
+                "expiredAt",
+                OffsetDateTime.ofInstant(NOW.minus(Duration.ofHours(2)), ZoneOffset.UTC))
+            .addValue("hash", expiredHash));
+
+    try (Connection holder = dataSource.getConnection()) {
+      assertThat(advisoryLock(holder, "SELECT pg_try_advisory_lock(?)")).isTrue();
+      try {
+        retentionCleanupJob.runOnce();
+        assertThat(countByHash(expiredHash)).isEqualTo(1L);
+      } finally {
+        assertThat(advisoryLock(holder, "SELECT pg_advisory_unlock(?)")).isTrue();
+      }
+    }
+
+    retentionCleanupJob.runOnce();
+    assertThat(countByHash(expiredHash)).isZero();
+  }
+
+  private static boolean advisoryLock(Connection connection, String sql) throws Exception {
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setLong(1, RetentionCleanupJob.ADVISORY_LOCK_KEY);
+      try (ResultSet rs = statement.executeQuery()) {
+        return rs.next() && rs.getBoolean(1);
+      }
+    }
+  }
+
   private void assertD13Intact(
       UUID d13,
       String d13FileUri,
@@ -982,6 +1134,15 @@ class RetentionPurgeIT extends IntegrationTestBase {
         jdbc.queryForObject(
             "SELECT count(*) FROM refresh_token WHERE token_hash = :hash",
             new MapSqlParameterSource("hash", tokenHash),
+            Long.class);
+    return value == null ? 0L : value;
+  }
+
+  private long countByIds(String table, String idColumn, List<UUID> ids) {
+    Long value =
+        jdbc.queryForObject(
+            "SELECT count(*) FROM " + table + " WHERE " + idColumn + " IN (:ids)",
+            new MapSqlParameterSource("ids", ids),
             Long.class);
     return value == null ? 0L : value;
   }

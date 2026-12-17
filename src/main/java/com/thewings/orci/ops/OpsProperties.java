@@ -12,22 +12,40 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param schedulingEnabled whether background ops schedulers start automatically (default {@code
  *     true})
- * @param staleSessionInterval delay between stale practice-session cleanup runs (default {@code
- *     10m})
- * @param retentionInterval delay between retention cleanup runs (default {@code 24h})
+ * @param staleSessionInitialDelay initial delay before the first stale practice-session cleanup run
+ *     (default {@code 1m})
+ * @param staleSessionInterval delay between subsequent stale practice-session cleanup runs (default
+ *     {@code 10m})
+ * @param retentionInitialDelay initial delay before the first retention cleanup run (default {@code
+ *     5m})
+ * @param retentionInterval delay between subsequent retention cleanup runs (default {@code 24h})
  */
 @Validated
 @ConfigurationProperties("orci.ops")
 public record OpsProperties(
     @DefaultValue("true") boolean schedulingEnabled,
+    @DefaultValue("1m") @NotNull Duration staleSessionInitialDelay,
     @DefaultValue("10m") @NotNull Duration staleSessionInterval,
+    @DefaultValue("5m") @NotNull Duration retentionInitialDelay,
     @DefaultValue("24h") @NotNull Duration retentionInterval) {
+
+  /** Validates that {@code staleSessionInitialDelay} is zero or positive. */
+  @AssertTrue(message = "staleSessionInitialDelay must not be negative")
+  public boolean isStaleSessionInitialDelayNonNegative() {
+    return staleSessionInitialDelay == null || !staleSessionInitialDelay.isNegative();
+  }
 
   /** Validates that {@code staleSessionInterval} is strictly positive. */
   @AssertTrue(message = "staleSessionInterval must be positive")
   public boolean isStaleSessionIntervalPositive() {
     return staleSessionInterval == null
         || (!staleSessionInterval.isNegative() && !staleSessionInterval.isZero());
+  }
+
+  /** Validates that {@code retentionInitialDelay} is zero or positive. */
+  @AssertTrue(message = "retentionInitialDelay must not be negative")
+  public boolean isRetentionInitialDelayNonNegative() {
+    return retentionInitialDelay == null || !retentionInitialDelay.isNegative();
   }
 
   /** Validates that {@code retentionInterval} is strictly positive. */

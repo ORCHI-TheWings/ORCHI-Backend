@@ -101,6 +101,10 @@ public class NotationPurgeStep implements PurgeStep {
                   + "   AND sv.status_changed_at <= :cutoff"
                   + "   AND NOT EXISTS ("
                   + "       SELECT 1 FROM practice_session ps WHERE ps.version_id = sv.version_id"
+                  + "   )"
+                  + "   AND NOT EXISTS ("
+                  + "       SELECT 1 FROM comprehensive_feedback cf"
+                  + "       WHERE cf.measure_id = m.measure_id"
                   + "   )",
               params);
 
@@ -112,6 +116,16 @@ public class NotationPurgeStep implements PurgeStep {
                   + "   AND sv.status_changed_at <= :cutoff"
                   + "   AND NOT EXISTS ("
                   + "       SELECT 1 FROM practice_session ps WHERE ps.version_id = sv.version_id"
+                  + "   )"
+                  + "   AND NOT EXISTS ("
+                  + "       SELECT 1 FROM music_element me WHERE me.measure_id = m.measure_id"
+                  + "   )"
+                  + "   AND NOT EXISTS ("
+                  + "       SELECT 1 FROM annotation a WHERE a.measure_id = m.measure_id"
+                  + "   )"
+                  + "   AND NOT EXISTS ("
+                  + "       SELECT 1 FROM comprehensive_feedback cf"
+                  + "       WHERE cf.measure_id = m.measure_id"
                   + "   )",
               params);
 

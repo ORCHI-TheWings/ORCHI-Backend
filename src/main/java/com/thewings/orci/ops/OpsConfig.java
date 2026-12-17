@@ -27,7 +27,9 @@ public class OpsConfig {
     return new OpsScheduler(
         staleSessionCleanupJob,
         retentionCleanupJob,
+        opsProperties.staleSessionInitialDelay(),
         opsProperties.staleSessionInterval(),
+        opsProperties.retentionInitialDelay(),
         opsProperties.retentionInterval());
   }
 }

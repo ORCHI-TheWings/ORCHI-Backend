@@ -131,7 +131,9 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | (`ORCI_PRACTICE_STALE_AFTER`) | `orci.practice.stale-after` | `12h` | `IN_PROGRESS` 세션을 방치로 판정해 `ABORTED`로 닫기까지의 경과 시간 |
 | (`ORCI_RETENTION_PERIOD`) | `orci.retention.period` | `14d` | 폐기·대체·탈퇴 데이터 하드 삭제까지의 보관 기간 |
 | (`ORCI_OPS_SCHEDULING_ENABLED`) | `orci.ops.scheduling-enabled` | `true` | 운영 백그라운드 스케줄러(방치 세션 정리·보관 삭제) 활성화 여부 |
+| (`ORCI_OPS_STALE_SESSION_INITIAL_DELAY`) | `orci.ops.stale-session-initial-delay` | `1m` | 기동 후 방치 세션 정리 첫 실행까지의 초기 지연 |
 | (`ORCI_OPS_STALE_SESSION_INTERVAL`) | `orci.ops.stale-session-interval` | `10m` | 방치 세션 정리 스케줄러 실행 주기 |
+| (`ORCI_OPS_RETENTION_INITIAL_DELAY`) | `orci.ops.retention-initial-delay` | `5m` | 기동 후 보관 삭제 첫 실행까지의 초기 지연 |
 | (`ORCI_OPS_RETENTION_INTERVAL`) | `orci.ops.retention-interval` | `24h` | 보관 삭제 스케줄러 실행 주기 |
 
 예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간과 AI 연동 값은 필요할 때 `.env`에 더합니다.
@@ -195,19 +197,19 @@ docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
 
 ## 운영 스케줄러 (방치 세션 정리 · 보관 삭제)
 
-`ops` 패키지가 두 개의 백그라운드 유지보수 작업을 데몬 스레드로 주기 실행합니다(`orci.ops.scheduling-enabled`, 기본 `true`). 두 작업 모두 설정 주기만큼의 초기 지연을 두고 시작하므로 기동 직후나 통합 테스트 실행을 방해하지 않으며, 테스트에서는 각 작업 빈(`StaleSessionCleanupJob`, `RetentionCleanupJob`)의 `runOnce()`를 직접 호출해 검증합니다. AI 큐 연동 스케줄러(릴레이·이벤트 소비자·작업 감시)는 별도 플래그 `orci.ai.enabled`(기본 `false`)로 제어합니다.
+`ops` 패키지가 두 개의 백그라운드 유지보수 작업을 데몬 스레드로 주기 실행합니다(`orci.ops.scheduling-enabled`, 기본 `true`). 잦은 재시작이 일어나도 첫 실행이 밀리지 않도록 실행 주기와 분리된 초기 지연(`orci.ops.stale-session-initial-delay` 기본 `1m`, `orci.ops.retention-initial-delay` 기본 `5m`) 뒤에 첫 실행을 돌리고 이후 각 주기로 반복합니다. 다중 인스턴스 환경에서 중복 실행을 막기 위해 각 작업은 전용 JDBC 커넥션에서 작업별 고유 키로 PostgreSQL 세션 수준 advisory lock(`pg_try_advisory_lock` / `pg_advisory_unlock`)을 잡은 경우에만 실행하고, 다른 인스턴스가 이미 잠금을 잡고 있으면 `INFO` 로그를 남기고 해당 회차를 건너뜁니다. 통합 테스트에서는 `orci.ops.scheduling-enabled=false`로 백그라운드 스케줄러를 끄고 각 작업 빈(`StaleSessionCleanupJob`, `RetentionCleanupJob`)의 `runOnce()`를 직접 호출해 검증합니다. AI 큐 연동 스케줄러(릴레이·이벤트 소비자·작업 감시)는 별도 플래그 `orci.ai.enabled`(기본 `false`)로 제어합니다.
 
 ### 방치 세션 정리 (`ops.StaleSessionCleanupJob`)
 
-- **실행 주기**: `orci.ops.stale-session-interval` (기본 `10m`)
+- **초기 지연 · 실행 주기**: `orci.ops.stale-session-initial-delay`(기본 `1m`) · `orci.ops.stale-session-interval`(기본 `10m`)
 - **대상**: `started_at <= now - orci.practice.stale-after` (기본 `12h`)인 `IN_PROGRESS` 세션
 - **동작**: 세션마다 행 잠금 아래 `PracticeSessionService.abortStaleSession(sessionId)`를 호출해 상태를 `ABORTED`로 닫습니다. 저장된 회차가 있으면 마지막 회차의 `ended_at`까지를 `credited_seconds`로 인정하고 같은 트랜잭션에서 `PracticeReport`를 생성합니다. 회차가 없으면 `ended_at`은 `null`, `credited_seconds`는 `0`, 리포트는 만들지 않습니다. 닫힌 세션에 뒤늦게 들어온 회차 저장 요청은 `409 SESSION_CLOSED`로 거부됩니다.
 
 ### 14일 보관 삭제 (`ops.RetentionCleanupJob` · 패키지별 `PurgeStep`)
 
-- **실행 주기**: `orci.ops.retention-interval` (기본 `24h`)
+- **초기 지연 · 실행 주기**: `orci.ops.retention-initial-delay`(기본 `5m`) · `orci.ops.retention-interval`(기본 `24h`)
 - **기준 시각**: `cutoff = now - orci.retention.period` (기본 `14d`)
-- **실행 순서** (`PurgeStep.order()` 오름차순): `practice`(100) → `notation`(200) → `jobs`(300) → `score`(400) → `org`(500) → `account`(600)
+- **실행 순서 및 오류 격리** (`PurgeStep.order()` 오름차순): `practice`(100) → `notation`(200) → `jobs`(300) → `score`(400) → `org`(500) → `account`(600). 한 단계가 예외를 던져도 단계 이름과 함께 `ERROR` 로그를 남기고 나머지 단계를 순서대로 이어서 실행하며, 실패가 있었음을 로그에 보고합니다. `score` 단계는 아직 `measure`·`processing_job`·`annotation`·`accompaniment_part` 행이 남은 버전은 건너뛰어 중간 세션 삭제나 선행 단계 실패 때 FK 오류가 나지 않게 합니다.
 - **두 층 삭제 규칙**:
   1. **내용 층 (14일 후 삭제)**:
      - 탈퇴(`WITHDRAWN`) 후 14일이 지난 사용자의 개인 연습 결과(`practice_session` 및 cascade 하위 `practice_run`·`comprehensive_feedback`·`practice_report`). `users` 행은 FK 유지를 위해 영구 보관합니다.
@@ -253,7 +255,7 @@ src/main/java/com/thewings/orci/
 │              spi(JobInputSource), transport(JobQueue·OutboxRelay·JobEventConsumer), retention(JobsPurgeStep)
 ├── infra/     s3(S3ObjectStore), sqs(SqsJobQueue·AiProperties·릴레이/소비/감시 러너)
 └── ops/       RetentionProperties, OpsProperties, OpsConfig, OpsScheduler,
-               StaleSessionCleanupJob, RetentionCleanupJob
+               PgAdvisoryLock, StaleSessionCleanupJob, RetentionCleanupJob
 src/main/resources/application.yml       설정
 src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql)
 src/test/java/com/thewings/orci/

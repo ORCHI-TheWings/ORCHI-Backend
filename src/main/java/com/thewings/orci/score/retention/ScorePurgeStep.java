@@ -85,7 +85,9 @@ public class ScorePurgeStep implements PurgeStep {
 
           final List<String> orphanedFileUris = findUnreferencedFileUris(deletedUris);
 
-          // Layer 2: null out base_version_id references to versions that are about to be deleted.
+          // Layer 2: null out base_version_id references to versions that are eligible for
+          // deletion (skipping any version that still has child rows, e.g. if a session was
+          // deleted between earlier steps or an earlier step failed).
           jdbc.update(
               "UPDATE score_version target"
                   + " SET base_version_id = NULL"
@@ -98,10 +100,24 @@ public class ScorePurgeStep implements PurgeStep {
                   + "           SELECT 1 FROM practice_session ps"
                   + "           WHERE ps.version_id = sv.version_id"
                   + "       )"
+                  + "       AND NOT EXISTS ("
+                  + "           SELECT 1 FROM measure m WHERE m.version_id = sv.version_id"
+                  + "       )"
+                  + "       AND NOT EXISTS ("
+                  + "           SELECT 1 FROM processing_job pj WHERE pj.version_id = sv.version_id"
+                  + "       )"
+                  + "       AND NOT EXISTS ("
+                  + "           SELECT 1 FROM annotation a WHERE a.version_id = sv.version_id"
+                  + "       )"
+                  + "       AND NOT EXISTS ("
+                  + "           SELECT 1 FROM accompaniment_part ap"
+                  + "           WHERE ap.version_id = sv.version_id"
+                  + "       )"
                   + " )",
               params);
 
-          // Layer 2: delete unreferenced expired ScoreVersion rows.
+          // Layer 2: delete unreferenced expired ScoreVersion rows that have no remaining child
+          // rows.
           List<UUID> deletedVersionIds =
               jdbc.queryForList(
                   "DELETE FROM score_version sv"
@@ -110,6 +126,19 @@ public class ScorePurgeStep implements PurgeStep {
                       + "   AND NOT EXISTS ("
                       + "       SELECT 1 FROM practice_session ps"
                       + "       WHERE ps.version_id = sv.version_id"
+                      + "   )"
+                      + "   AND NOT EXISTS ("
+                      + "       SELECT 1 FROM measure m WHERE m.version_id = sv.version_id"
+                      + "   )"
+                      + "   AND NOT EXISTS ("
+                      + "       SELECT 1 FROM processing_job pj WHERE pj.version_id = sv.version_id"
+                      + "   )"
+                      + "   AND NOT EXISTS ("
+                      + "       SELECT 1 FROM annotation a WHERE a.version_id = sv.version_id"
+                      + "   )"
+                      + "   AND NOT EXISTS ("
+                      + "       SELECT 1 FROM accompaniment_part ap"
+                      + "       WHERE ap.version_id = sv.version_id"
                       + "   )"
                       + " RETURNING sv.version_id",
                   params,

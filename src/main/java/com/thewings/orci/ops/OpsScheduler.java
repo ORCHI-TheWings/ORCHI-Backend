@@ -6,16 +6,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
 
 /**
- * Periodically executes {@link StaleSessionCleanupJob} (default every 10 minutes) and {@link
- * RetentionCleanupJob} (default every 24 hours) on dedicated daemon threads.
- *
- * <p>Both schedules use their configured interval as the initial delay so context startup (and
- * short-lived test suites) is never disturbed by immediate background mutations.
+ * Periodically executes {@link StaleSessionCleanupJob} (default initial delay 1 minute, interval 10
+ * minutes) and {@link RetentionCleanupJob} (default initial delay 5 minutes, interval 24 hours) on
+ * dedicated daemon threads.
  */
 public class OpsScheduler implements SmartLifecycle {
 
@@ -24,8 +23,11 @@ public class OpsScheduler implements SmartLifecycle {
 
   private final StaleSessionCleanupJob staleSessionCleanupJob;
   private final RetentionCleanupJob retentionCleanupJob;
+  private final Duration staleSessionInitialDelay;
   private final Duration staleSessionInterval;
+  private final Duration retentionInitialDelay;
   private final Duration retentionInterval;
+  private final Function<String, ScheduledExecutorService> executorFactory;
   private final AtomicBoolean running = new AtomicBoolean(false);
   private volatile ScheduledExecutorService staleSessionExecutor;
   private volatile ScheduledExecutorService retentionExecutor;
@@ -34,14 +36,39 @@ public class OpsScheduler implements SmartLifecycle {
   public OpsScheduler(
       StaleSessionCleanupJob staleSessionCleanupJob,
       RetentionCleanupJob retentionCleanupJob,
+      Duration staleSessionInitialDelay,
       Duration staleSessionInterval,
+      Duration retentionInitialDelay,
       Duration retentionInterval) {
+    this(
+        staleSessionCleanupJob,
+        retentionCleanupJob,
+        staleSessionInitialDelay,
+        staleSessionInterval,
+        retentionInitialDelay,
+        retentionInterval,
+        OpsScheduler::newDaemonScheduler);
+  }
+
+  OpsScheduler(
+      StaleSessionCleanupJob staleSessionCleanupJob,
+      RetentionCleanupJob retentionCleanupJob,
+      Duration staleSessionInitialDelay,
+      Duration staleSessionInterval,
+      Duration retentionInitialDelay,
+      Duration retentionInterval,
+      Function<String, ScheduledExecutorService> executorFactory) {
     this.staleSessionCleanupJob =
         Objects.requireNonNull(staleSessionCleanupJob, "staleSessionCleanupJob");
     this.retentionCleanupJob = Objects.requireNonNull(retentionCleanupJob, "retentionCleanupJob");
+    this.staleSessionInitialDelay =
+        Objects.requireNonNull(staleSessionInitialDelay, "staleSessionInitialDelay");
     this.staleSessionInterval =
         Objects.requireNonNull(staleSessionInterval, "staleSessionInterval");
+    this.retentionInitialDelay =
+        Objects.requireNonNull(retentionInitialDelay, "retentionInitialDelay");
     this.retentionInterval = Objects.requireNonNull(retentionInterval, "retentionInterval");
+    this.executorFactory = Objects.requireNonNull(executorFactory, "executorFactory");
   }
 
   @Override
@@ -49,19 +76,24 @@ public class OpsScheduler implements SmartLifecycle {
     if (!running.compareAndSet(false, true)) {
       return;
     }
-    ScheduledExecutorService staleExec = newDaemonScheduler("orci-stale-session-cleanup");
-    ScheduledExecutorService retentionExec = newDaemonScheduler("orci-retention-cleanup");
+    ScheduledExecutorService staleExec = executorFactory.apply("orci-stale-session-cleanup");
+    ScheduledExecutorService retentionExec = executorFactory.apply("orci-retention-cleanup");
     this.staleSessionExecutor = staleExec;
     this.retentionExecutor = retentionExec;
 
+    long staleInitialDelayMillis = Math.max(0L, staleSessionInitialDelay.toMillis());
     long staleDelayMillis = Math.max(1L, staleSessionInterval.toMillis());
+    long retentionInitialDelayMillis = Math.max(0L, retentionInitialDelay.toMillis());
     long retentionDelayMillis = Math.max(1L, retentionInterval.toMillis());
 
     staleExec.scheduleWithFixedDelay(
-        this::runStaleSessionCleanup, staleDelayMillis, staleDelayMillis, TimeUnit.MILLISECONDS);
+        this::runStaleSessionCleanup,
+        staleInitialDelayMillis,
+        staleDelayMillis,
+        TimeUnit.MILLISECONDS);
     retentionExec.scheduleWithFixedDelay(
         this::runRetentionCleanup,
-        retentionDelayMillis,
+        retentionInitialDelayMillis,
         retentionDelayMillis,
         TimeUnit.MILLISECONDS);
   }

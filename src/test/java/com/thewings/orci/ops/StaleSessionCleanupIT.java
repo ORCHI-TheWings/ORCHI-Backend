@@ -31,19 +31,25 @@ import com.thewings.orci.support.RecognitionFixtures.MeasureSpec;
 import com.thewings.orci.support.RecognitionFixtures.Result;
 import com.thewings.orci.support.RecognitionFixtures.Spec;
 import com.thewings.orci.support.ScoreFixtures;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
 /** AT-63: stale {@code IN_PROGRESS} sessions older than 12 hours are aborted by the ops job. */
+@TestPropertySource(properties = "orci.ops.scheduling-enabled=false")
 class StaleSessionCleanupIT extends IntegrationTestBase {
 
   @Autowired MockMvc mvc;
@@ -54,6 +60,7 @@ class StaleSessionCleanupIT extends IntegrationTestBase {
   @Autowired JsonPayloads jsonPayloads;
   @Autowired PracticeSessionRepository sessions;
   @Autowired PracticeReportRepository reports;
+  @Autowired DataSource dataSource;
   @Autowired StaleSessionCleanupJob staleSessionCleanupJob;
 
   AuthFixtures auth;
@@ -183,5 +190,59 @@ class StaleSessionCleanupIT extends IntegrationTestBase {
     assertThat(staleSessionCleanupJob.runOnce()).isZero();
     assertThat(sessions.findById(sessionCId).orElseThrow().getSessionStatus())
         .isEqualTo(SessionStatus.IN_PROGRESS);
+  }
+
+  /**
+   * Multi-instance coordination: when another PostgreSQL session holds the stale-session advisory
+   * lock, {@code runOnce()} skips without closing sessions and runs normally once released.
+   */
+  @Test
+  void skipsRunWhenAdvisoryLockHeldByAnotherConnection() throws Exception {
+    Account leader = auth.newAccount("lock-stale-leader");
+    Account member = auth.newAccount("lock-stale-member");
+    UUID groupId = org.createOrchestra(leader, "LockStaleOrch");
+    org.addMember(leader, groupId, member.userId());
+
+    UUID scoreId = scores.createScore(leader, groupId, "LockStaleScore");
+    UUID partId = scores.createScorePart(leader, scoreId, "Viola");
+    UUID versionId = versions.createFirstDraft(leader, scoreId);
+    recognition.complete(
+        versionId,
+        Spec.of(
+            MeasureSpec.of(
+                partId,
+                "lm-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "le-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    versions.publish(leader, versionId);
+
+    UUID staleSessionId =
+        practice.createSession(member, versionId, partId, NOW.minus(Duration.ofHours(13)));
+
+    try (Connection holder = dataSource.getConnection()) {
+      assertThat(advisoryLock(holder, "SELECT pg_try_advisory_lock(?)")).isTrue();
+      try {
+        assertThat(staleSessionCleanupJob.runOnce()).isZero();
+        assertThat(sessions.findById(staleSessionId).orElseThrow().getSessionStatus())
+            .isEqualTo(SessionStatus.IN_PROGRESS);
+      } finally {
+        assertThat(advisoryLock(holder, "SELECT pg_advisory_unlock(?)")).isTrue();
+      }
+    }
+
+    assertThat(staleSessionCleanupJob.runOnce()).isGreaterThanOrEqualTo(1);
+    assertThat(sessions.findById(staleSessionId).orElseThrow().getSessionStatus())
+        .isEqualTo(SessionStatus.ABORTED);
+  }
+
+  private static boolean advisoryLock(Connection connection, String sql) throws Exception {
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setLong(1, StaleSessionCleanupJob.ADVISORY_LOCK_KEY);
+      try (ResultSet rs = statement.executeQuery()) {
+        return rs.next() && rs.getBoolean(1);
+      }
+    }
   }
 }
