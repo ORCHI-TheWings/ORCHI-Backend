@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import tools.jackson.databind.ObjectMapper;
@@ -46,6 +47,11 @@ public class SqsAiConfig {
           .credentialsProvider(
               StaticCredentialsProvider.create(
                   AwsBasicCredentials.create(sqs.accessKey(), sqs.secretKey())))
+          .overrideConfiguration(
+              ClientOverrideConfiguration.builder()
+                  .apiCallTimeout(sqs.apiCallTimeout())
+                  .apiCallAttemptTimeout(sqs.apiCallAttemptTimeout())
+                  .build())
           .build();
     }
 
@@ -72,8 +78,9 @@ public class SqsAiConfig {
         PlatformTransactionManager transactionManager,
         JobRequestFactory requestFactory,
         JobQueue jobQueue,
+        JobService jobService,
         Clock clock) {
-      return new OutboxRelay(jdbc, transactionManager, requestFactory, jobQueue, clock);
+      return new OutboxRelay(jdbc, transactionManager, requestFactory, jobQueue, jobService, clock);
     }
 
     /** Creates the {@link JobEventConsumer} that polls and applies worker events. */

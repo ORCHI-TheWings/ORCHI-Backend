@@ -114,6 +114,8 @@ class JobEventCodecAndAiPropertiesTest {
           assertThat(props.sqs().region()).isEqualTo("us-east-1");
           assertThat(props.sqs().accessKey()).isEqualTo("x");
           assertThat(props.sqs().secretKey()).isEqualTo("x");
+          assertThat(props.sqs().apiCallTimeout()).isEqualTo(Duration.ofSeconds(30));
+          assertThat(props.sqs().apiCallAttemptTimeout()).isEqualTo(Duration.ofSeconds(25));
           assertThat(props.queues().restoration()).isEqualTo("orci-restoration-requests");
           assertThat(props.queues().recognition()).isEqualTo("orci-recognition-requests");
           assertThat(props.queues().events()).isEqualTo("orci-job-events");
@@ -144,6 +146,37 @@ class JobEventCodecAndAiPropertiesTest {
 
     propertiesRunner
         .withPropertyValues("orci.ai.event-wait=21s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.sqs.api-call-timeout=0s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues(
+            "orci.ai.sqs.api-call-timeout=10s", "orci.ai.sqs.api-call-attempt-timeout=25s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.event-wait=20s", "orci.ai.sqs.api-call-attempt-timeout=20s")
         .run(
             context -> {
               assertThat(context).hasFailed();

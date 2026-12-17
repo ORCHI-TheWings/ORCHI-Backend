@@ -63,6 +63,8 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
   private static final byte[] PNG_SIGNATURE =
       new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
 
+  private static final long MAX_NOTATION_BYTES = 1_048_576L;
+
   private final HttpClient http = HttpClient.newHttpClient();
 
   @DynamicPropertySource
@@ -115,7 +117,7 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
     try (FakeWorker worker = new FakeWorker(jobQueue, storage, objectMapper)) {
       worker.start();
 
-      // 1 & 2. V1 succeeds on attempt 1 -> readiness READY and all measures loaded.
+      // 1 & 2. V1 succeeds on attempt 1 -> readiness READY and measures match notation.json.
       uploadAndRegisterPng(leader, v1);
       JsonNode v1Ready = awaitReady(leader, v1, Duration.ofSeconds(10));
       assertThat(v1Ready.get("readiness").asString()).isEqualTo("READY");
@@ -125,9 +127,11 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       assertThat(j1.getAttempt()).isEqualTo(1);
       assertThat(j1.getWorkerVersion()).isEqualTo(FakeWorker.WORKER_VERSION);
 
+      int v1NotationMeasures = countMeasuresInStoredNotation(j1.getResultRef());
+      assertThat(v1NotationMeasures).isPositive();
       JsonNode v1Measures = getMeasures(leader, v1);
       assertThat(v1Measures.isArray()).isTrue();
-      assertThat(v1Measures).hasSize(FakeWorker.EXPECTED_MEASURE_COUNT);
+      assertThat(v1Measures).hasSize(v1NotationMeasures);
 
       // 3. V2 fails on attempt 1 (retryable) -> retried after >= 1s -> succeeds on attempt 2.
       worker.failFirstAttemptFor(v2);
@@ -140,8 +144,8 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       assertThat(j2.getAttempt()).isEqualTo(2);
       assertThat(j2.getResultRef()).isEqualTo("recognition/" + v2 + "/" + j2.getId() + "/2/");
 
-      // Failed attempt 1 prefix has been cleaned up after commit.
-      assertThat(objectStore.listKeys("recognition/" + v2 + "/" + j2.getId() + "/1/")).isEmpty();
+      // Failed attempt 1 prefix cleanup runs after commit on the consumer thread; await it.
+      awaitPrefixEmpty("recognition/" + v2 + "/" + j2.getId() + "/1/", Duration.ofSeconds(5));
 
       // FakeWorker received attempts 1 then 2, with attempt 2 >= 1s after first FAILED event.
       List<ReceivedAttempt> v2Attempts = worker.receivedAttempts(v2);
@@ -151,12 +155,34 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       assertThat(Duration.between(firstFailureSent, v2Attempts.get(1).receivedAt()))
           .isGreaterThanOrEqualTo(Duration.ofSeconds(1));
 
+      int v2NotationMeasures = countMeasuresInStoredNotation(j2.getResultRef());
+      assertThat(v2NotationMeasures).isPositive();
       JsonNode v2Measures = getMeasures(leader, v2);
-      assertThat(v2Measures).hasSize(FakeWorker.EXPECTED_MEASURE_COUNT);
+      assertThat(v2Measures).hasSize(v2NotationMeasures);
     }
 
     // All three queues have 0 visible and 0 in-flight messages once processing finishes.
     awaitAllQueuesEmpty(Duration.ofSeconds(5));
+  }
+
+  private int countMeasuresInStoredNotation(String resultPrefix) {
+    byte[] bytes = objectStore.read(resultPrefix + "notation.json", MAX_NOTATION_BYTES);
+    JsonNode root = objectMapper.readTree(bytes);
+    int total = 0;
+    for (JsonNode part : root.get("parts")) {
+      total += part.get("measures").size();
+    }
+    return total;
+  }
+
+  private void awaitPrefixEmpty(String prefix, Duration timeout) throws InterruptedException {
+    Instant deadline = Instant.now().plus(timeout);
+    List<String> remaining = objectStore.listKeys(prefix);
+    while (!remaining.isEmpty() && Instant.now().isBefore(deadline)) {
+      Thread.sleep(50L);
+      remaining = objectStore.listKeys(prefix);
+    }
+    assertThat(remaining).as("objects remaining under %s", prefix).isEmpty();
   }
 
   private UUID createDraft(Account leader, UUID scoreId) throws Exception {

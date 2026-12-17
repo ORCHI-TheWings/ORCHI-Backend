@@ -7,15 +7,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.thewings.orci.common.id.Ids;
+import com.thewings.orci.common.storage.ObjectStore;
+import com.thewings.orci.infra.s3.StorageProperties;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.jobs.ProcessingJob;
 import com.thewings.orci.jobs.spi.JobInputSource;
 import com.thewings.orci.jobs.transport.AiRoute;
+import com.thewings.orci.jobs.transport.JobInputException;
 import com.thewings.orci.jobs.transport.JobQueue;
 import com.thewings.orci.jobs.transport.JobRequestFactory;
 import com.thewings.orci.jobs.transport.OutboxRelay;
+import com.thewings.orci.jobs.transport.QueueException;
 import com.thewings.orci.jobs.transport.QueueMessage;
 import com.thewings.orci.jobs.transport.QueueRole;
 import com.thewings.orci.score.ScoreFile;
@@ -26,13 +30,16 @@ import com.thewings.orci.support.IntegrationTestBase;
 import com.thewings.orci.support.OrgFixtures;
 import com.thewings.orci.support.QueueTestSupport;
 import com.thewings.orci.support.ScoreFixtures;
+import com.thewings.orci.support.StorageFixtures;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -46,13 +53,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
+import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.sqs.SqsClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-78, AT-79 and stale-row checks for {@link OutboxRelay} against a real ElasticMQ container and
- * MinIO object store.
+ * AT-78, AT-79, stale-row checks, permanent input-failure classification, and batch-stop behavior
+ * for {@link OutboxRelay} against a real ElasticMQ container and MinIO object store.
  */
 class OutboxRelayIT extends IntegrationTestBase {
 
@@ -69,11 +77,15 @@ class OutboxRelayIT extends IntegrationTestBase {
   @Autowired List<JobInputSource> inputSources;
   @Autowired ScoreFileRepository scoreFiles;
   @Autowired JobService jobService;
+  @Autowired ObjectStore objectStore;
+  @Autowired S3Client s3Client;
+  @Autowired StorageProperties storageProperties;
   @Autowired Clock clock;
 
   private AuthFixtures auth;
   private OrgFixtures org;
   private ScoreFixtures scores;
+  private StorageFixtures storage;
   private SqsClient sqsClient;
   private JobQueue jobQueue;
 
@@ -82,6 +94,7 @@ class OutboxRelayIT extends IntegrationTestBase {
     auth = new AuthFixtures(mvc, objectMapper);
     org = new OrgFixtures(mvc, objectMapper);
     scores = new ScoreFixtures(mvc, objectMapper);
+    storage = new StorageFixtures(s3Client, storageProperties);
     sqsClient = QueueTestSupport.sqsClient();
     jobQueue = QueueTestSupport.jobQueue(sqsClient);
     QueueTestSupport.purgeAll(sqsClient);
@@ -259,7 +272,7 @@ class OutboxRelayIT extends IntegrationTestBase {
 
     // Job 2 is QUEUED at attempt=1, so an old attempt=1 outbox row is stale (expects attempt=2).
     UUID score2 = scores.createScore(leader, groupId, "StaleAttempt");
-    final UUID v2 = createDraft(leader, score2);
+    UUID v2 = createDraft(leader, score2);
     registerPng(leader, v2, 1000);
     ProcessingJob advancedJob = jobService.latest(JobType.RECOGNITION, v2).orElseThrow();
     jdbc.update("UPDATE processing_job SET attempt = 1 WHERE job_id = ?", advancedJob.getId());
@@ -272,9 +285,197 @@ class OutboxRelayIT extends IntegrationTestBase {
     assertThat(jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO)).isEmpty();
   }
 
+  /**
+   * Permanent input-construction failures fail each job with its spec §5.3 error code, mark its
+   * outbox row handled, and never block a following valid job in the same batch.
+   */
+  @Test
+  void inputConstructionFailuresMarkJobsFailedWithoutBlockingValidJob() throws Exception {
+    Account leader = auth.newAccount("invalid-input-leader");
+    UUID groupId = org.createOrchestra(leader, "BadInput-" + Ids.next());
+
+    // 1) Missing object in MinIO -> FAILED source_not_found.
+    UUID missingObjVersion = createDraft(leader, scores.createScore(leader, groupId, "MissingObj"));
+    registerPng(leader, missingObjVersion, 1000);
+    ScoreFile missingFile = scoreFiles.findByVersionIdOrderByFileOrderAsc(missingObjVersion).get(0);
+    objectStore.delete(missingFile.getFileUri());
+    final ProcessingJob missingObjJob =
+        jobService.latest(JobType.RECOGNITION, missingObjVersion).orElseThrow();
+
+    // 2) No ScoreFile row at all -> FAILED source_not_found.
+    UUID noFileVersion = createDraft(leader, scores.createScore(leader, groupId, "NoFile"));
+    final ProcessingJob noFileJob = jobService.submit(JobType.RECOGNITION, noFileVersion, null);
+
+    // 3) Unsupported content type (PDF / non JPEG-PNG) -> FAILED invalid_source.
+    UUID badTypeVersion = createDraft(leader, scores.createScore(leader, groupId, "BadType"));
+    String pdfKey = "scores/bad-type/" + badTypeVersion + "/files/0.pdf";
+    storage.put(pdfKey, "%PDF-1.7 sample".getBytes(StandardCharsets.UTF_8), "application/pdf");
+    jdbc.update(
+        "INSERT INTO score_file (file_id, version_id, file_uri, file_type, file_order)"
+            + " VALUES (?, ?, ?, 'PDF', 0)",
+        Ids.next(),
+        badTypeVersion,
+        pdfKey);
+    final ProcessingJob badTypeJob = jobService.submit(JobType.RECOGNITION, badTypeVersion, null);
+
+    // 4) Multiple ScoreFiles (sources length != 1) -> FAILED invalid_request.
+    UUID multiFileVersion = createDraft(leader, scores.createScore(leader, groupId, "MultiFile"));
+    registerPng(leader, multiFileVersion, 1000);
+    String extraKey = "scores/multi/" + multiFileVersion + "/files/1.png";
+    storage.put(extraKey, pngBytes(1000), "image/png");
+    jdbc.update(
+        "INSERT INTO score_file (file_id, version_id, file_uri, file_type, file_order)"
+            + " VALUES (?, ?, ?, 'IMAGE', 1)",
+        Ids.next(),
+        multiFileVersion,
+        extraKey);
+    ProcessingJob multiFileJob =
+        jobService.latest(JobType.RECOGNITION, multiFileVersion).orElseThrow();
+
+    // 5) Unsupported job type with no JobInputSource / queue -> FAILED invalid_request.
+    UUID unsupportedVersion =
+        createDraft(leader, scores.createScore(leader, groupId, "UnsupportedType"));
+    ProcessingJob unsupportedJob =
+        jobService.submit(JobType.ACCOMPANIMENT, unsupportedVersion, null);
+    jdbc.update(
+        "INSERT INTO job_outbox (outbox_id, job_id, attempt, delay_seconds, created_at)"
+            + " VALUES (?, ?, 1, 0, ?)",
+        Ids.next(),
+        unsupportedJob.getId(),
+        Timestamp.from(NOW));
+
+    // 6) Valid job queued AFTER all five broken jobs -> must still be published in the same batch.
+    UUID validVersion = createDraft(leader, scores.createScore(leader, groupId, "ValidAfterBad"));
+    registerPng(leader, validVersion, 1000);
+    ProcessingJob validJob = jobService.latest(JobType.RECOGNITION, validVersion).orElseThrow();
+
+    // Force strict created_at ordering so broken jobs precede the valid job in the batch.
+    List<UUID> orderedJobIds =
+        List.of(
+            missingObjJob.getId(),
+            noFileJob.getId(),
+            badTypeJob.getId(),
+            multiFileJob.getId(),
+            unsupportedJob.getId(),
+            validJob.getId());
+    for (int i = 0; i < orderedJobIds.size(); i++) {
+      jdbc.update(
+          "UPDATE job_outbox SET created_at = ? WHERE job_id = ?",
+          Timestamp.from(NOW.plusSeconds(i)),
+          orderedJobIds.get(i));
+    }
+
+    OutboxRelay relay = relayFor(AiRoute.DIRECT, jobQueue);
+    assertThat(relay.relayOnce()).isEqualTo(1);
+
+    assertFailedAndHandled(missingObjJob.getId(), JobInputException.SOURCE_NOT_FOUND);
+    assertFailedAndHandled(noFileJob.getId(), JobInputException.SOURCE_NOT_FOUND);
+    assertFailedAndHandled(badTypeJob.getId(), JobInputException.INVALID_SOURCE);
+    assertFailedAndHandled(multiFileJob.getId(), JobInputException.INVALID_REQUEST);
+    assertFailedAndHandled(unsupportedJob.getId(), JobInputException.INVALID_REQUEST);
+
+    assertThat(jobService.get(validJob.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(outboxRows(validJob.getId()).get(0).get("published_at")).isNotNull();
+
+    List<QueueMessage> messages = jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO);
+    assertThat(messages).hasSize(1);
+    JsonNode body = objectMapper.readTree(messages.get(0).body());
+    assertThat(body.get("jobId").asString()).isEqualTo(validJob.getId().toString());
+    jobQueue.delete(QueueRole.RECOGNITION, messages.get(0).receiptHandle());
+  }
+
+  /**
+   * A transient SQS send failure commits earlier rows in their own short transactions, leaves the
+   * failing row and all subsequent rows unpublished, and stops the batch immediately.
+   */
+  @Test
+  void sendFailureStopsBatchAndLeavesRemainingRowsUnpublished() throws Exception {
+    Account leader = auth.newAccount("stop-batch-leader");
+    UUID groupId = org.createOrchestra(leader, "StopBatch-" + Ids.next());
+
+    UUID v1 = createDraft(leader, scores.createScore(leader, groupId, "Batch1"));
+    UUID v2 = createDraft(leader, scores.createScore(leader, groupId, "Batch2"));
+    UUID v3 = createDraft(leader, scores.createScore(leader, groupId, "Batch3"));
+    registerPng(leader, v1, 1000);
+    registerPng(leader, v2, 1000);
+    registerPng(leader, v3, 1000);
+
+    ProcessingJob j1 = jobService.latest(JobType.RECOGNITION, v1).orElseThrow();
+    ProcessingJob j2 = jobService.latest(JobType.RECOGNITION, v2).orElseThrow();
+    ProcessingJob j3 = jobService.latest(JobType.RECOGNITION, v3).orElseThrow();
+
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ? WHERE job_id = ?",
+        Timestamp.from(NOW.plusSeconds(1)),
+        j1.getId());
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ? WHERE job_id = ?",
+        Timestamp.from(NOW.plusSeconds(2)),
+        j2.getId());
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ? WHERE job_id = ?",
+        Timestamp.from(NOW.plusSeconds(3)),
+        j3.getId());
+
+    List<String> attemptedJobIds = new ArrayList<>();
+    JobQueue failOnSecond =
+        new JobQueue() {
+          @Override
+          public void send(QueueRole queue, String body, int delaySeconds) {
+            String jobId = objectMapper.readTree(body).get("jobId").asString();
+            attemptedJobIds.add(jobId);
+            if (j2.getId().toString().equals(jobId)) {
+              throw new QueueException("simulated SQS outage", new RuntimeException("boom"));
+            }
+            jobQueue.send(queue, body, delaySeconds);
+          }
+
+          @Override
+          public List<QueueMessage> receive(QueueRole queue, int max, Duration wait) {
+            return jobQueue.receive(queue, max, wait);
+          }
+
+          @Override
+          public void delete(QueueRole queue, String receiptHandle) {
+            jobQueue.delete(queue, receiptHandle);
+          }
+        };
+
+    OutboxRelay failingRelay = relayFor(AiRoute.DIRECT, failOnSecond);
+    assertThat(failingRelay.relayOnce()).isEqualTo(1);
+
+    // Batch stopped at J2: J3 was never even attempted.
+    assertThat(attemptedJobIds).containsExactly(j1.getId().toString(), j2.getId().toString());
+    assertThat(outboxRows(j1.getId()).get(0).get("published_at")).isNotNull();
+    assertThat(outboxRows(j2.getId()).get(0).get("published_at")).isNull();
+    assertThat(outboxRows(j3.getId()).get(0).get("published_at")).isNull();
+    assertThat(jobService.get(j2.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(jobService.get(j3.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
+
+    // Healthy relay resumes and publishes J2 and J3.
+    OutboxRelay healthyRelay = relayFor(AiRoute.DIRECT, jobQueue);
+    assertThat(healthyRelay.relayOnce()).isEqualTo(2);
+    assertThat(outboxRows(j2.getId()).get(0).get("published_at")).isNotNull();
+    assertThat(outboxRows(j3.getId()).get(0).get("published_at")).isNotNull();
+
+    List<QueueMessage> all = jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO);
+    assertThat(all).hasSize(3);
+    for (QueueMessage message : all) {
+      jobQueue.delete(QueueRole.RECOGNITION, message.receiptHandle());
+    }
+  }
+
+  private void assertFailedAndHandled(UUID jobId, String expectedErrorCode) {
+    ProcessingJob job = jobService.get(jobId);
+    assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);
+    assertThat(job.getErrorCode()).isEqualTo(expectedErrorCode);
+    assertThat(outboxRows(jobId)).hasSize(1);
+    assertThat(outboxRows(jobId).get(0).get("published_at")).isNotNull();
+  }
+
   private OutboxRelay relayFor(AiRoute route, JobQueue queue) {
     JobRequestFactory factory = new JobRequestFactory(inputSources, objectMapper, route, "orci");
-    return new OutboxRelay(namedJdbc, transactionManager, factory, queue, clock);
+    return new OutboxRelay(namedJdbc, transactionManager, factory, queue, jobService, clock);
   }
 
   private UUID createDraft(Account leader, UUID scoreId) throws Exception {

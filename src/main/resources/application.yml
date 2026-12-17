@@ -46,6 +46,8 @@ orci:
       region: ${ORCI_AI_SQS_REGION:us-east-1}
       access-key: ${ORCI_AI_SQS_ACCESS_KEY:x}
       secret-key: ${ORCI_AI_SQS_SECRET_KEY:x}
+      api-call-timeout: ${ORCI_AI_SQS_API_CALL_TIMEOUT:30s}
+      api-call-attempt-timeout: ${ORCI_AI_SQS_API_CALL_ATTEMPT_TIMEOUT:25s}
     queues:
       restoration: ${ORCI_AI_QUEUE_RESTORATION:orci-restoration-requests}
       recognition: ${ORCI_AI_QUEUE_RECOGNITION:orci-recognition-requests}

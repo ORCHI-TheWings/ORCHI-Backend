@@ -21,7 +21,7 @@ import org.springframework.validation.annotation.Validated;
  *     false})
  * @param route recognition route controlling {@code payload.mode} and request queue (default {@code
  *     DIRECT})
- * @param sqs SQS broker connection settings
+ * @param sqs SQS broker connection and client timeout settings
  * @param queues queue names for restoration, recognition and events
  * @param relayInterval delay between outbox relay cycles (default {@code 1s})
  * @param watchdogInterval delay between watchdog {@code sweep} cycles (default {@code 1m})
@@ -63,18 +63,58 @@ public record AiProperties(
   }
 
   /**
-   * SQS client connection settings, {@code orci.ai.sqs.*}.
+   * Validates that {@code sqs.apiCallAttemptTimeout} exceeds {@code eventWait} so SQS long polling
+   * does not time out while waiting for events.
+   */
+  @AssertTrue(message = "sqs.apiCallAttemptTimeout must be greater than eventWait")
+  public boolean isAttemptTimeoutGreaterThanEventWait() {
+    if (sqs == null || sqs.apiCallAttemptTimeout() == null || eventWait == null) {
+      return true;
+    }
+    return sqs.apiCallAttemptTimeout().compareTo(eventWait) > 0;
+  }
+
+  /**
+   * SQS client connection and timeout settings, {@code orci.ai.sqs.*}.
    *
    * @param endpoint SQS endpoint URL (local ElasticMQ or deployment {@code https://queue.<domain>})
    * @param region signing region
    * @param accessKey SQS access key (ElasticMQ ignores credentials; default {@code x})
    * @param secretKey SQS secret key (ElasticMQ ignores credentials; default {@code x})
+   * @param apiCallTimeout total AWS SDK v2 API call timeout including retries (default {@code 30s})
+   * @param apiCallAttemptTimeout per-attempt AWS SDK v2 HTTP call timeout (default {@code 25s},
+   *     must exceed {@code orci.ai.event-wait})
    */
   public record Sqs(
       @DefaultValue("http://localhost:9324") @NotNull URI endpoint,
       @DefaultValue("us-east-1") @NotBlank String region,
       @DefaultValue("x") @NotBlank String accessKey,
-      @DefaultValue("x") @NotBlank String secretKey) {}
+      @DefaultValue("x") @NotBlank String secretKey,
+      @DefaultValue("30s") @NotNull Duration apiCallTimeout,
+      @DefaultValue("25s") @NotNull Duration apiCallAttemptTimeout) {
+
+    /** Validates that {@code apiCallTimeout} is strictly positive. */
+    @AssertTrue(message = "apiCallTimeout must be positive")
+    public boolean isApiCallTimeoutPositive() {
+      return apiCallTimeout == null || (!apiCallTimeout.isZero() && !apiCallTimeout.isNegative());
+    }
+
+    /** Validates that {@code apiCallAttemptTimeout} is strictly positive. */
+    @AssertTrue(message = "apiCallAttemptTimeout must be positive")
+    public boolean isApiCallAttemptTimeoutPositive() {
+      return apiCallAttemptTimeout == null
+          || (!apiCallAttemptTimeout.isZero() && !apiCallAttemptTimeout.isNegative());
+    }
+
+    /** Validates that {@code apiCallTimeout} is not shorter than {@code apiCallAttemptTimeout}. */
+    @AssertTrue(message = "apiCallTimeout must be >= apiCallAttemptTimeout")
+    public boolean isApiCallTimeoutAtLeastAttemptTimeout() {
+      if (apiCallTimeout == null || apiCallAttemptTimeout == null) {
+        return true;
+      }
+      return apiCallTimeout.compareTo(apiCallAttemptTimeout) >= 0;
+    }
+  }
 
   /**
    * Logical queue names, {@code orci.ai.queues.*}.

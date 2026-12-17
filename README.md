@@ -120,6 +120,8 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `ORCI_AI_SQS_ENDPOINT` | `orci.ai.sqs.endpoint` | `http://localhost:9324` | SQS API 큐 브로커 주소 (로컬 ElasticMQ 또는 배포 `https://queue.<도메인>`) |
 | `ORCI_AI_SQS_REGION` | `orci.ai.sqs.region` | `us-east-1` | SQS 서명 리전 |
 | `ORCI_AI_SQS_ACCESS_KEY` / `ORCI_AI_SQS_SECRET_KEY` | `orci.ai.sqs.access-key` / `secret-key` | `x` / `x` | SQS 자격 증명 (ElasticMQ는 자격 증명을 검사하지 않습니다) |
+| `ORCI_AI_SQS_API_CALL_TIMEOUT` | `orci.ai.sqs.api-call-timeout` | `30s` | AWS SDK v2 `SqsClient` 전체 API 호출 제한 시간(재시도 포함, `api-call-attempt-timeout` 이상) |
+| `ORCI_AI_SQS_API_CALL_ATTEMPT_TIMEOUT` | `orci.ai.sqs.api-call-attempt-timeout` | `25s` | AWS SDK v2 `SqsClient` 개별 요청 제한 시간 (긴 폴링 `orci.ai.event-wait`보다 커야 합니다) |
 | `ORCI_AI_QUEUE_RESTORATION` | `orci.ai.queues.restoration` | `orci-restoration-requests` | 복원 요청 큐 이름 |
 | `ORCI_AI_QUEUE_RECOGNITION` | `orci.ai.queues.recognition` | `orci-recognition-requests` | 인식 요청 큐 이름 |
 | `ORCI_AI_QUEUE_EVENTS` | `orci.ai.queues.events` | `orci-job-events` | 워커 이벤트 큐 이름 |

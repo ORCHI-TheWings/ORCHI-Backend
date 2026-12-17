@@ -4,14 +4,15 @@ import com.thewings.orci.common.storage.ObjectInfo;
 import com.thewings.orci.common.storage.ObjectStore;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.jobs.spi.JobInputSource;
+import com.thewings.orci.jobs.transport.JobInputException;
 import com.thewings.orci.score.ScoreFile;
 import com.thewings.orci.score.ScoreFileRepository;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -19,9 +20,18 @@ import org.springframework.stereotype.Component;
 /**
  * Supplies {@code sources[]} for {@link JobType#RECOGNITION} job requests from registered {@link
  * ScoreFile} rows and their object storage metadata (AI integration specification section 5.1).
+ *
+ * <p>Enforces contract 2 preconditions before publishing: exactly one source file, existing object
+ * in storage with positive byte size, and {@code image/jpeg} or {@code image/png} content type.
+ * Permanent violations throw {@link JobInputException} with the matching section 5.3 error code;
+ * transient storage I/O errors propagate as {@link
+ * com.thewings.orci.common.storage.StorageException}.
  */
 @Component
 public class RecognitionInputSource implements JobInputSource {
+
+  /** Content types permitted by AI integration specification section 5.1 (contract 2). */
+  private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of("image/jpeg", "image/png");
 
   private static final Map<String, String> EXT_TO_CONTENT_TYPE =
       Map.of(
@@ -58,36 +68,68 @@ public class RecognitionInputSource implements JobInputSource {
     Objects.requireNonNull(versionId, "versionId");
     List<ScoreFile> files = scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId);
     if (files.isEmpty()) {
-      throw new IllegalStateException("No score files registered for version " + versionId);
+      throw new JobInputException(
+          JobInputException.SOURCE_NOT_FOUND, "No score files registered for version " + versionId);
+    }
+    if (files.size() != 1) {
+      throw new JobInputException(
+          JobInputException.INVALID_REQUEST,
+          "Contract 2 recognition requires exactly 1 source file, found "
+              + files.size()
+              + " for version "
+              + versionId);
     }
 
-    List<Map<String, Object>> sources = new ArrayList<>(files.size());
-    for (ScoreFile file : files) {
-      String key = file.getFileUri();
-      ObjectInfo info =
-          objectStore
-              .head(key)
-              .orElseThrow(
-                  () ->
-                      new IllegalStateException("Score file object not found in storage: " + key));
-      String contentType = resolveContentType(info.contentType(), key);
-
-      Map<String, Object> entry = new LinkedHashMap<>();
-      entry.put("fileId", file.getId().toString());
-      entry.put("fileOrder", file.getFileOrder());
-      entry.put("bucket", bucket);
-      entry.put("key", key);
-      entry.put("contentType", contentType);
-      entry.put("byteSize", info.contentLength());
-      sources.add(Map.copyOf(entry));
+    ScoreFile file = files.get(0);
+    String key = file.getFileUri();
+    if (key == null || key.isBlank()) {
+      throw new JobInputException(
+          JobInputException.INVALID_SOURCE,
+          "Score file " + file.getId() + " has a blank object key");
     }
 
-    return Map.of("sources", List.copyOf(sources));
+    ObjectInfo info =
+        objectStore
+            .head(key)
+            .orElseThrow(
+                () ->
+                    new JobInputException(
+                        JobInputException.SOURCE_NOT_FOUND,
+                        "Score file object not found in storage: " + key));
+    if (info.contentLength() <= 0L) {
+      throw new JobInputException(
+          JobInputException.INVALID_SOURCE,
+          "Score file object has non-positive byte size (" + info.contentLength() + "): " + key);
+    }
+
+    String contentType = resolveContentType(info.contentType(), key);
+    if (!ALLOWED_CONTENT_TYPES.contains(contentType)) {
+      throw new JobInputException(
+          JobInputException.INVALID_SOURCE,
+          "Unsupported recognition source contentType '"
+              + contentType
+              + "' for key "
+              + key
+              + " (contract 2 allows image/jpeg or image/png)");
+    }
+
+    Map<String, Object> entry = new LinkedHashMap<>();
+    entry.put("fileId", file.getId().toString());
+    entry.put("fileOrder", file.getFileOrder());
+    entry.put("bucket", bucket);
+    entry.put("key", key);
+    entry.put("contentType", contentType);
+    entry.put("byteSize", info.contentLength());
+
+    return Map.of("sources", List.of(Map.copyOf(entry)));
   }
 
   private static String resolveContentType(String storedContentType, String key) {
     if (storedContentType != null && !storedContentType.isBlank()) {
-      return storedContentType;
+      String normalized = normalizeContentType(storedContentType);
+      if (!normalized.isEmpty()) {
+        return normalized;
+      }
     }
     int dot = key.lastIndexOf('.');
     if (dot >= 0 && dot + 1 < key.length()) {
@@ -97,6 +139,13 @@ public class RecognitionInputSource implements JobInputSource {
         return mapped;
       }
     }
-    throw new IllegalStateException("Unable to determine content type for key: " + key);
+    throw new JobInputException(
+        JobInputException.INVALID_SOURCE, "Unable to determine content type for key: " + key);
+  }
+
+  private static String normalizeContentType(String raw) {
+    int semicolon = raw.indexOf(';');
+    String mediaType = semicolon >= 0 ? raw.substring(0, semicolon) : raw;
+    return mediaType.trim().toLowerCase(Locale.ROOT);
   }
 }

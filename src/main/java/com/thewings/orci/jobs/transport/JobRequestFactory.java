@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -19,6 +20,9 @@ public class JobRequestFactory {
 
   /** Contract schema version produced by this factory. */
   public static final int SCHEMA_VERSION = 2;
+
+  private static final Set<String> ALLOWED_RECOGNITION_CONTENT_TYPES =
+      Set.of("image/jpeg", "image/png");
 
   private final Map<JobType, JobInputSource> inputSources;
   private final ObjectMapper objectMapper;
@@ -64,14 +68,16 @@ public class JobRequestFactory {
   /**
    * Returns the target queue role for {@code jobType}.
    *
-   * @throws IllegalArgumentException if {@code jobType} has no configured request queue
+   * @throws JobInputException with {@code invalid_request} if {@code jobType} has no configured
+   *     request queue
    */
   public QueueRole targetQueue(JobType jobType) {
     Objects.requireNonNull(jobType, "jobType");
     if (jobType == JobType.RECOGNITION) {
       return route.targetQueue();
     }
-    throw new IllegalArgumentException("Unsupported job type for queue dispatch: " + jobType);
+    throw new JobInputException(
+        JobInputException.INVALID_REQUEST, "Unsupported job type for queue dispatch: " + jobType);
   }
 
   /**
@@ -80,21 +86,34 @@ public class JobRequestFactory {
    * @param job job snapshot
    * @param attempt 1-based attempt number from the outbox row
    * @return serialized {@code JobRequest} JSON
+   * @throws JobInputException if no input source is registered or the payload violates section 5.1
    */
   public String create(JobView job, int attempt) {
     Objects.requireNonNull(job, "job");
     if (attempt < 1) {
-      throw new IllegalArgumentException("attempt must be >= 1");
+      throw new JobInputException(JobInputException.INVALID_REQUEST, "attempt must be >= 1");
     }
+    // Validate queue support before querying external sources.
+    targetQueue(job.type());
+
     JobInputSource source = inputSources.get(job.type());
     if (source == null) {
-      throw new IllegalStateException("No JobInputSource registered for " + job.type());
+      throw new JobInputException(
+          JobInputException.INVALID_REQUEST, "No JobInputSource registered for " + job.type());
+    }
+
+    Map<String, Object> typeInput = source.input(job.versionId());
+    if (typeInput == null) {
+      throw new JobInputException(
+          JobInputException.INVALID_REQUEST,
+          "JobInputSource returned null payload for " + job.type());
+    }
+    if (job.type() == JobType.RECOGNITION) {
+      validateRecognitionInput(typeInput);
     }
 
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("mode", route.name());
-    Map<String, Object> typeInput =
-        Objects.requireNonNull(source.input(job.versionId()), "input source result");
     payload.putAll(typeInput);
 
     Map<String, Object> output = new LinkedHashMap<>();
@@ -114,10 +133,42 @@ public class JobRequestFactory {
     return objectMapper.writeValueAsString(request);
   }
 
+  private static void validateRecognitionInput(Map<String, Object> typeInput) {
+    Object rawSources = typeInput.get("sources");
+    if (!(rawSources instanceof List<?> sources)) {
+      throw new JobInputException(
+          JobInputException.INVALID_REQUEST, "Recognition payload must contain sources array");
+    }
+    if (sources.size() != 1) {
+      throw new JobInputException(
+          JobInputException.INVALID_REQUEST,
+          "Contract 2 recognition payload requires exactly 1 source, got " + sources.size());
+    }
+    Object first = sources.get(0);
+    if (!(first instanceof Map<?, ?> entry)) {
+      throw new JobInputException(
+          JobInputException.INVALID_SOURCE, "Recognition source entry must be an object");
+    }
+    Object rawContentType = entry.get("contentType");
+    if (!(rawContentType instanceof String contentType)
+        || !ALLOWED_RECOGNITION_CONTENT_TYPES.contains(contentType)) {
+      throw new JobInputException(
+          JobInputException.INVALID_SOURCE,
+          "Recognition source contentType must be image/jpeg or image/png, got: " + rawContentType);
+    }
+    Object rawByteSize = entry.get("byteSize");
+    if (!(rawByteSize instanceof Number byteSize) || byteSize.longValue() <= 0L) {
+      throw new JobInputException(
+          JobInputException.INVALID_SOURCE,
+          "Recognition source byteSize must be positive, got: " + rawByteSize);
+    }
+  }
+
   private static String outputPrefix(JobView job, int attempt) {
     if (job.type() == JobType.RECOGNITION) {
       return "recognition/" + job.versionId() + "/" + job.jobId() + "/" + attempt + "/";
     }
-    throw new IllegalArgumentException("Unsupported job type for output prefix: " + job.type());
+    throw new JobInputException(
+        JobInputException.INVALID_REQUEST, "Unsupported job type for output prefix: " + job.type());
   }
 }
