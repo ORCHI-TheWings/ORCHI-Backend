@@ -26,7 +26,7 @@
 | 10 | `feat/ai-queue-transport` | [x] | [x] | [x] | [x] | #22 |
 | 11 | `feat/annotations-accompaniment` | [x] | [x] | [x] | [x] | #23 |
 | 12 | `feat/processing-jobs-api` | [x] | [x] | [x] | [x] | #24 |
-| 13 | `feat/practice-sessions` | [x] | [ ] | [ ] | [ ] | — |
+| 13 | `feat/practice-sessions` | [x] | [x] | [x] | [x] | #25 |
 | 14 | `feat/retention-cleanup` | [ ] | [ ] | [ ] | [ ] | — |
 
 마무리:
