@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,13 +36,20 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Validates and loads {@code RECOGNITION} job results from {@code notation.json} into {@link
@@ -63,15 +71,19 @@ public class RecognitionResultHandler implements JobResultHandler {
   private static final int MAX_BEAT_OFFSET_SCALE = 6;
   private static final int MAX_STABLE_KEY_UTF8_BYTES = 255;
   private static final int MAX_JSONB_DEPTH = 64;
+  private static final int JSONB_VERIFY_BATCH_SIZE = 100;
   private static final String USER_KEY_PREFIX = "usr-";
   private static final String NOTATION_FILENAME = "notation.json";
 
   private final ObjectStore objectStore;
   private final ObjectMapper objectMapper;
+  private final JsonMapper strictNotationMapper;
   private final ScoreVersionRepository scoreVersions;
   private final ScorePartRepository scoreParts;
   private final MeasureRepository measures;
   private final MusicElementRepository elements;
+  private final JdbcTemplate jdbcTemplate;
+  private final TransactionTemplate jsonbVerifyTx;
   private final RecognitionResultProperties properties;
   private final String storageBucket;
 
@@ -83,14 +95,27 @@ public class RecognitionResultHandler implements JobResultHandler {
       ScorePartRepository scoreParts,
       MeasureRepository measures,
       MusicElementRepository elements,
+      JdbcTemplate jdbcTemplate,
+      PlatformTransactionManager transactionManager,
       RecognitionResultProperties properties,
       @Value("${orci.storage.bucket:orci}") String storageBucket) {
     this.objectStore = Objects.requireNonNull(objectStore, "objectStore");
     this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+    this.strictNotationMapper =
+        JsonMapper.builder()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .build();
     this.scoreVersions = Objects.requireNonNull(scoreVersions, "scoreVersions");
     this.scoreParts = Objects.requireNonNull(scoreParts, "scoreParts");
     this.measures = Objects.requireNonNull(measures, "measures");
     this.elements = Objects.requireNonNull(elements, "elements");
+    this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate");
+    this.jsonbVerifyTx =
+        new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
+    this.jsonbVerifyTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    this.jsonbVerifyTx.setReadOnly(true);
     this.properties = Objects.requireNonNull(properties, "properties");
     if (storageBucket == null || storageBucket.isBlank()) {
       throw new IllegalArgumentException("storageBucket must not be blank");
@@ -112,7 +137,7 @@ public class RecognitionResultHandler implements JobResultHandler {
       throw new ResultInvalidException("Recognition job attempt must be >= 1: " + job.attempt());
     }
     String expectedPrefix = attemptPrefix(job.versionId(), job.jobId(), job.attempt());
-    if (outcome.resultRef() != null && !expectedPrefix.equals(outcome.resultRef())) {
+    if (!expectedPrefix.equals(outcome.resultRef())) {
       throw new ResultInvalidException(
           "Outcome resultRef '%s' does not match attempt prefix '%s'"
               .formatted(outcome.resultRef(), expectedPrefix));
@@ -133,6 +158,10 @@ public class RecognitionResultHandler implements JobResultHandler {
           "Recognized part count %d does not match score part count %d"
               .formatted(parsed.parts().size(), existingParts.size()));
     }
+
+    // Structurally verify every distinct jsonb payload with PostgreSQL in a separate REQUIRES_NEW
+    // read-only transaction before any insert so a DB jsonb rejection never aborts the outer tx.
+    verifyJsonbValuesInSeparateTransaction(parsed.distinctJsonbValues());
 
     // All validation passed; persist measures and elements in file order.
     persistNotation(job.versionId(), existingParts, parsed);
@@ -225,11 +254,7 @@ public class RecognitionResultHandler implements JobResultHandler {
       byte[] rawBytes, JobView job, SummaryCounts expectedSummary) {
     JsonNode root;
     try {
-      root =
-          objectMapper
-              .reader()
-              .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
-              .readTree(rawBytes);
+      root = strictNotationMapper.readTree(rawBytes);
     } catch (JacksonException exception) {
       throw new ResultInvalidException("notation.json is not valid JSON", exception);
     }
@@ -263,6 +288,7 @@ public class RecognitionResultHandler implements JobResultHandler {
 
     List<ParsedPart> parsedParts = new ArrayList<>(partsNode.size());
     Set<String> seenElementKeys = new HashSet<>();
+    Set<String> distinctJsonbValues = new LinkedHashSet<>();
     int totalMeasures = 0;
     int totalElements = 0;
     int totalUncertainElements = 0;
@@ -321,6 +347,8 @@ public class RecognitionResultHandler implements JobResultHandler {
             measureSourcePosition, pageFileOrders, "measure '" + measureStableKey + "'");
         validateJsonbSafe(
             measureSourcePosition, "measure '" + measureStableKey + "' sourcePosition");
+        distinctJsonbValues.add(
+            serializeJsonObject(measureSourcePosition, "measure sourcePosition"));
 
         JsonNode elementsNode = measureNode.get("elements");
         if (elementsNode == null || !elementsNode.isArray()) {
@@ -368,11 +396,13 @@ public class RecognitionResultHandler implements JobResultHandler {
               sourcePositionNode, pageFileOrders, "element '" + elementStableKey + "'");
           validateJsonbSafe(
               sourcePositionNode, "element '" + elementStableKey + "' sourcePosition");
-          RecognitionStatus recognitionStatus = parseRecognitionStatus(elementNode);
+          final RecognitionStatus recognitionStatus = parseRecognitionStatus(elementNode);
           validateOptionalConfidence(elementNode);
 
           String valuePayloadJson = serializeJsonObject(valuePayloadNode, "valuePayload");
           String sourcePositionJson = serializeJsonObject(sourcePositionNode, "sourcePosition");
+          distinctJsonbValues.add(valuePayloadJson);
+          distinctJsonbValues.add(sourcePositionJson);
 
           parsedElements.add(
               new ParsedElement(
@@ -415,7 +445,45 @@ public class RecognitionResultHandler implements JobResultHandler {
                       totalUncertainElements));
     }
 
-    return new ParsedNotation(parsedParts);
+    return new ParsedNotation(parsedParts, List.copyOf(distinctJsonbValues));
+  }
+
+  private void verifyJsonbValuesInSeparateTransaction(List<String> distinctJsonbValues) {
+    if (distinctJsonbValues.isEmpty()) {
+      return;
+    }
+    try {
+      jsonbVerifyTx.executeWithoutResult(
+          status -> {
+            for (int start = 0;
+                start < distinctJsonbValues.size();
+                start += JSONB_VERIFY_BATCH_SIZE) {
+              int end = Math.min(start + JSONB_VERIFY_BATCH_SIZE, distinctJsonbValues.size());
+              List<String> batch = distinctJsonbValues.subList(start, end);
+              Boolean allValid =
+                  jdbcTemplate.queryForObject(
+                      buildJsonbVerifySql(batch.size()), Boolean.class, batch.toArray());
+              if (!Boolean.TRUE.equals(allValid)) {
+                throw new ResultInvalidException("Database rejected serialized jsonb payload");
+              }
+            }
+          });
+    } catch (DataAccessException exception) {
+      throw new ResultInvalidException("Serialized jsonb payload rejected by database", exception);
+    }
+  }
+
+  private static String buildJsonbVerifySql(int count) {
+    StringBuilder sql =
+        new StringBuilder("SELECT bool_and(CAST(v AS jsonb) IS NOT NULL) FROM (VALUES ");
+    for (int i = 0; i < count; i++) {
+      if (i > 0) {
+        sql.append(", ");
+      }
+      sql.append("(?)");
+    }
+    sql.append(") AS t(v)");
+    return sql.toString();
   }
 
   private void persistNotation(
@@ -715,10 +783,6 @@ public class RecognitionResultHandler implements JobResultHandler {
       JsonNode node = current.node();
       if (node.isString()) {
         validatePostgresSafeString(node.asString(), rootField);
-      } else if (node.isNumber()) {
-        if (!Double.isFinite(node.decimalValue().doubleValue())) {
-          throw new ResultInvalidException(rootField + " contains a non-finite number");
-        }
       } else if (node.isObject()) {
         int nextDepth = current.depth() + 1;
         for (Map.Entry<String, JsonNode> entry : node.properties()) {
@@ -803,7 +867,7 @@ public class RecognitionResultHandler implements JobResultHandler {
   private record SummaryCounts(
       int partCount, int measureCount, int elementCount, int uncertainElementCount) {}
 
-  private record ParsedNotation(List<ParsedPart> parts) {}
+  private record ParsedNotation(List<ParsedPart> parts, List<String> distinctJsonbValues) {}
 
   private record ParsedPart(int partIndex, List<ParsedMeasure> measures) {}
 

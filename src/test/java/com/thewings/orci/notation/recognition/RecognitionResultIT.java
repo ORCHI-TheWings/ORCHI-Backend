@@ -16,6 +16,7 @@ import com.thewings.orci.jobs.EventResult;
 import com.thewings.orci.jobs.JobError;
 import com.thewings.orci.jobs.JobEvent;
 import com.thewings.orci.jobs.JobEventType;
+import com.thewings.orci.jobs.JobOutcome;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
@@ -664,6 +665,80 @@ class RecognitionResultIT extends IntegrationTestBase {
         .isEqualTo(EventResult.APPLIED);
     assertThat(jobService.get(ok.jobId()).getStatus()).isEqualTo(JobStatus.SUCCEEDED);
     assertThat(measures.countByVersionId(ok.versionId())).isEqualTo(6L);
+  }
+
+  /**
+   * F12: PostgreSQL jsonb numeric overflow ({@code 1e-20000}) in {@code valuePayload} or {@code
+   * sourcePosition}, duplicate JSON object keys, and {@code null} {@code resultRef} all fail
+   * cleanly as {@code FAILED result_invalid} with zero DB writes and without aborting the outer
+   * transaction.
+   */
+  @Test
+  void jsonbNumericOverflowDuplicateKeyAndNullResultRefFailAsResultInvalid() throws Exception {
+    Account leader = auth.newAccount("f12-leader");
+    String bucket = storageProperties.bucket();
+
+    // 1. 1e-20000 in valuePayload (double -> 0.0, but PostgreSQL jsonb rejects numeric overflow)
+    DraftFixture d1 = createRunningTwoPartDraft(leader, "F12-numeric-payload");
+    Artifact a1 = NotationJsonFixtures.twoPartStandard(d1.jobId(), d1.versionId(), d1.fileId());
+    String raw1 = new String(a1.bytes(), StandardCharsets.UTF_8);
+    String overflowPayloadJson = raw1.replace("\"beats\":4", "\"beats\":4,\"tiny\":1e-20000");
+    assertThat(overflowPayloadJson).isNotEqualTo(raw1);
+    Artifact m1 =
+        NotationJsonFixtures.fromBytes(
+            overflowPayloadJson.getBytes(StandardCharsets.UTF_8), a1.summary());
+    String p1 = NotationJsonFixtures.attemptPrefix(d1.versionId(), d1.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p1, m1);
+    assertInvalidResultFailsCleanly(leader, d1, m1.toEventResult(bucket, p1));
+
+    // 2. 1e-20000 in sourcePosition
+    DraftFixture d2 = createRunningTwoPartDraft(leader, "F12-numeric-sourcepos");
+    Artifact a2 = NotationJsonFixtures.twoPartStandard(d2.jobId(), d2.versionId(), d2.fileId());
+    String raw2 = new String(a2.bytes(), StandardCharsets.UTF_8);
+    String overflowSourcePosJson =
+        raw2.replaceFirst("\"bbox\":null", "\"bbox\":null,\"tiny\":1e-20000");
+    assertThat(overflowSourcePosJson).isNotEqualTo(raw2);
+    Artifact m2 =
+        NotationJsonFixtures.fromBytes(
+            overflowSourcePosJson.getBytes(StandardCharsets.UTF_8), a2.summary());
+    String p2 = NotationJsonFixtures.attemptPrefix(d2.versionId(), d2.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p2, m2);
+    assertInvalidResultFailsCleanly(leader, d2, m2.toEventResult(bucket, p2));
+
+    // 3. Duplicate object keys in notation.json
+    DraftFixture d3 = createRunningTwoPartDraft(leader, "F12-dup-keys");
+    Artifact a3 = NotationJsonFixtures.twoPartStandard(d3.jobId(), d3.versionId(), d3.fileId());
+    String raw3 = new String(a3.bytes(), StandardCharsets.UTF_8);
+    String dupKeysJson = raw3.replace("\"beats\":4", "\"beats\":4,\"beats\":3");
+    assertThat(dupKeysJson).isNotEqualTo(raw3);
+    Artifact m3 =
+        NotationJsonFixtures.fromBytes(dupKeysJson.getBytes(StandardCharsets.UTF_8), a3.summary());
+    String p3 = NotationJsonFixtures.attemptPrefix(d3.versionId(), d3.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p3, m3);
+    assertInvalidResultFailsCleanly(leader, d3, m3.toEventResult(bucket, p3));
+
+    // 4. Null resultRef on JobOutcome -> FAILED result_invalid, zero DB writes
+    DraftFixture d4 = createRunningTwoPartDraft(leader, "F12-null-resultref");
+    Artifact a4 = NotationJsonFixtures.twoPartStandard(d4.jobId(), d4.versionId(), d4.fileId());
+    String p4 = NotationJsonFixtures.attemptPrefix(d4.versionId(), d4.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p4, a4);
+    final List<Map<String, Object>> outboxBefore = outboxRows(d4.jobId());
+
+    jobService.succeed(
+        d4.jobId(), new JobOutcome(null, WORKER_VERSION, a4.toEventResult(bucket, p4)));
+
+    JobView d4After = JobView.of(jobService.get(d4.jobId()));
+    assertThat(d4After.status()).isEqualTo(JobStatus.FAILED);
+    assertThat(d4After.errorCode()).isEqualTo(JobService.RESULT_INVALID_ERROR_CODE);
+    assertThat(d4After.finishedAt()).isEqualTo(NOW);
+    assertThat(d4After.resultRef()).isNull();
+    assertThat(measures.countByVersionId(d4.versionId())).isZero();
+    assertThat(elements.findByVersionId(d4.versionId())).isEmpty();
+    assertThat(outboxRows(d4.jobId())).isEqualTo(outboxBefore);
+    mvc.perform(get("/api/v1/score-versions/" + d4.versionId()).with(bearer(leader.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.readiness").value("READ_ONLY"))
+        .andExpect(jsonPath("$.uncertainElementCount").value(0));
   }
 
   private void assertInvalidResultFailsCleanly(

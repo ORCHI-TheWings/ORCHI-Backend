@@ -2,7 +2,9 @@ package com.thewings.orci.notation.recognition;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -27,6 +29,7 @@ import com.thewings.orci.score.ScoreVersionRepository;
 import com.thewings.orci.support.NotationJsonFixtures;
 import com.thewings.orci.support.NotationJsonFixtures.Artifact;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +38,12 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -57,6 +66,7 @@ class RecognitionResultHandlerTest {
   private ScorePartRepository scoreParts;
   private MeasureRepository measures;
   private MusicElementRepository elements;
+  private JdbcTemplate jdbcTemplate;
   private RecognitionResultHandler handler;
 
   @BeforeEach
@@ -67,6 +77,22 @@ class RecognitionResultHandlerTest {
     scoreParts = mock(ScorePartRepository.class);
     measures = mock(MeasureRepository.class);
     elements = mock(MusicElementRepository.class);
+    jdbcTemplate = mock(JdbcTemplate.class);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenReturn(Boolean.TRUE);
+    PlatformTransactionManager txManager =
+        new PlatformTransactionManager() {
+          @Override
+          public TransactionStatus getTransaction(TransactionDefinition definition) {
+            return new SimpleTransactionStatus();
+          }
+
+          @Override
+          public void commit(TransactionStatus status) {}
+
+          @Override
+          public void rollback(TransactionStatus status) {}
+        };
     handler =
         new RecognitionResultHandler(
             objectStore,
@@ -75,6 +101,8 @@ class RecognitionResultHandlerTest {
             scoreParts,
             measures,
             elements,
+            jdbcTemplate,
+            txManager,
             new RecognitionResultProperties(DataSize.ofMegabytes(10)),
             "orci");
   }
@@ -493,25 +521,51 @@ class RecognitionResultHandlerTest {
     }
     assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(deepPayload, base.summary()));
 
-    // 10. Non-finite/overflowing numeric literal inside valuePayload and duration
-    ObjectNode hugeNumberPayload = NotationJsonFixtures.parseObject(base.bytes());
-    ((ObjectNode)
-            hugeNumberPayload
-                .get("parts")
-                .get(0)
-                .get("measures")
-                .get(0)
-                .get("elements")
-                .get(0)
-                .get("valuePayload"))
-        .put("overflow", new BigDecimal("1e500"));
-    assertInvalidMutation(
-        job, prefix, NotationJsonFixtures.fromNode(hugeNumberPayload, base.summary()));
-
+    // 10. Non-finite/overflowing numeric literal in duration (double precision column)
     ObjectNode hugeDuration = NotationJsonFixtures.parseObject(base.bytes());
     ((ObjectNode) hugeDuration.get("parts").get(0).get("measures").get(0).get("elements").get(0))
         .put("duration", new BigDecimal("1e500"));
     assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(hugeDuration, base.summary()));
+  }
+
+  @Test
+  void rejectsNullResultRefDuplicateJsonKeysAndDatabaseJsonbRejection() {
+    final UUID scoreId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    JobView job = runningJob(jobId, versionId, 1);
+    String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+
+    // 1. Null resultRef rejected immediately
+    Map<String, Object> validResult = base.toEventResult("orci", prefix);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(null, "worker/1.0", validResult)))
+        .isInstanceOf(ResultInvalidException.class);
+    verifyNoInteractions(measures, elements);
+
+    // 2. Duplicate object keys in notation.json (strict duplicate detection)
+    String baseJson = new String(base.bytes(), StandardCharsets.UTF_8);
+    String dupKeyJson = baseJson.replace("\"beats\":4", "\"beats\":4,\"beats\":3");
+    assertThat(dupKeyJson).isNotEqualTo(baseJson);
+    Artifact dupArtifact =
+        NotationJsonFixtures.fromBytes(dupKeyJson.getBytes(StandardCharsets.UTF_8), base.summary());
+    assertInvalidMutation(job, prefix, dupArtifact);
+
+    // 3. Database rejects serialized jsonb in REQUIRES_NEW cast check -> ResultInvalidException
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
+    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
+        .thenReturn(
+            List.of(
+                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenThrow(new DataIntegrityViolationException("ERROR: value overflows numeric format"));
+
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isInstanceOf(ResultInvalidException.class)
+        .hasCauseInstanceOf(DataIntegrityViolationException.class);
+    verifyNoInteractions(measures, elements);
   }
 
   @Test
