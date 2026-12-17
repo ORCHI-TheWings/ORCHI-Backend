@@ -63,13 +63,28 @@ class ScoreVersionReadinessTest {
     ProcessingJob running = mock(ProcessingJob.class);
     when(running.getStatus()).thenReturn(JobStatus.RUNNING);
 
-    when(versions.findById(root.getId())).thenReturn(Optional.of(root));
+    when(versions.findBaseChainRootId(derived.getId())).thenReturn(Optional.of(root.getId()));
     when(jobService.latest(JobType.RECOGNITION, derived.getId())).thenReturn(Optional.empty());
     when(jobService.latest(JobType.RECOGNITION, root.getId())).thenReturn(Optional.of(running));
 
     Snapshot snapshot = readiness(null).snapshotOf(derived);
 
     assertThat(snapshot.readiness()).isEqualTo(Readiness.RECOGNIZING);
+    assertThat(snapshot.uncertainElementCount()).isZero();
+  }
+
+  @Test
+  void derivedVersionFallsBackToSelfWhenBaseChainQueryReturnsEmpty() {
+    UUID scoreId = Ids.next();
+    UUID author = Ids.next();
+    ScoreVersion derived = new ScoreVersion(scoreId, Ids.next(), author, null, NOW);
+
+    when(versions.findBaseChainRootId(derived.getId())).thenReturn(Optional.empty());
+    when(jobService.latest(JobType.RECOGNITION, derived.getId())).thenReturn(Optional.empty());
+
+    Snapshot snapshot = readiness(null).snapshotOf(derived);
+
+    assertThat(snapshot.readiness()).isEqualTo(Readiness.READ_ONLY);
     assertThat(snapshot.uncertainElementCount()).isZero();
   }
 

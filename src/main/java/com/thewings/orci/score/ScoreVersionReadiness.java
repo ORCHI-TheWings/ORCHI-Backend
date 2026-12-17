@@ -4,9 +4,6 @@ import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.score.spi.NotationStats;
-import java.util.HashSet;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -97,20 +94,9 @@ public class ScoreVersionReadiness {
   }
 
   private UUID findBaseChainRoot(ScoreVersion version) {
-    ScoreVersion current = version;
-    Set<UUID> visited = new HashSet<>();
-    visited.add(current.getId());
-    while (current.getBaseVersionId() != null) {
-      UUID nextId = current.getBaseVersionId();
-      if (!visited.add(nextId)) {
-        break;
-      }
-      Optional<ScoreVersion> base = versions.findById(nextId);
-      if (base.isEmpty()) {
-        break;
-      }
-      current = base.get();
+    if (version.getBaseVersionId() == null) {
+      return version.getId();
     }
-    return current.getId();
+    return versions.findBaseChainRootId(version.getId()).orElse(version.getId());
   }
 }

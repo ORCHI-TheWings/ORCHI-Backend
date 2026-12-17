@@ -197,6 +197,8 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG16 | 실패한 시도의 결과는 작업이 끝난 뒤 지운다. 지우지 못한 것은 보관 삭제가 작업 접두사째 지운다 |
 | SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
+| SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, 계약 사본 `src/test/resources/contract/openapi.yaml`은 ORCI-Docs `c722e4b`와 SG22·SG23 문구만큼 다르다. ORCI-Docs에 반영되면 사본을 원본과 같게 맞춘다 |
 
 ## 9. 알아 둘 위험
 

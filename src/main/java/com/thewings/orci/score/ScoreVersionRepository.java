@@ -38,4 +38,32 @@ public interface ScoreVersionRepository extends JpaRepository<ScoreVersion, UUID
    */
   boolean existsByScoreIdInAndVersionStatusAndCreatedBy(
       Collection<UUID> scoreIds, VersionStatus status, UUID createdBy);
+
+  /**
+   * Walks the {@code base_version_id} chain starting at {@code versionId} in a single recursive
+   * query and returns the farthest existing ancestor's ID, stopping before any cycle or missing
+   * row.
+   */
+  @Query(
+      value =
+          """
+          WITH RECURSIVE chain(version_id, base_version_id, depth, visited) AS (
+            SELECT v.version_id, v.base_version_id, 0, ARRAY[v.version_id]
+            FROM score_version v
+            WHERE v.version_id = :versionId
+            UNION ALL
+            SELECT p.version_id, p.base_version_id, c.depth + 1, c.visited || p.version_id
+            FROM chain c
+            JOIN score_version p ON p.version_id = c.base_version_id
+            WHERE c.base_version_id IS NOT NULL
+              AND NOT (p.version_id = ANY(c.visited))
+              AND c.depth < 1000
+          )
+          SELECT version_id
+          FROM chain
+          ORDER BY depth DESC
+          LIMIT 1
+          """,
+      nativeQuery = true)
+  Optional<UUID> findBaseChainRootId(UUID versionId);
 }
