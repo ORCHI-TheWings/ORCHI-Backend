@@ -27,6 +27,7 @@ import com.thewings.orci.notation.MeasureRepository;
 import com.thewings.orci.notation.MusicElementRepository;
 import com.thewings.orci.score.ScorePart;
 import com.thewings.orci.score.ScorePartRepository;
+import com.thewings.orci.score.ScoreVersion;
 import com.thewings.orci.score.ScoreVersionRepository;
 import com.thewings.orci.support.NotationJsonFixtures;
 import com.thewings.orci.support.NotationJsonFixtures.Artifact;
@@ -99,6 +100,8 @@ class RecognitionResultHandlerTest {
     when(preparedStatement.executeQuery()).thenReturn(resultSet);
     when(resultSet.next()).thenReturn(true);
     when(resultSet.getBoolean(1)).thenReturn(true);
+    when(scoreVersions.findById(any()))
+        .thenAnswer(invocation -> Optional.of(draftVersion(Ids.next())));
     handler =
         new RecognitionResultHandler(
             objectStore,
@@ -389,7 +392,7 @@ class RecognitionResultHandlerTest {
 
     Artifact artifact = NotationJsonFixtures.fromNode(valid, base.summary());
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(artifact.bytes());
-    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
     when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
         .thenReturn(
             List.of(
@@ -560,7 +563,7 @@ class RecognitionResultHandlerTest {
     // 3. Database rejects serialized jsonb under savepoint -> rolls back savepoint & throws
     // ResultInvalidException
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
-    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
     when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
         .thenReturn(
             List.of(
@@ -589,7 +592,7 @@ class RecognitionResultHandlerTest {
     final Map<String, Object> validResult = base.toEventResult("orci", prefix);
 
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
-    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
     when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
         .thenReturn(
             List.of(
@@ -656,7 +659,7 @@ class RecognitionResultHandlerTest {
     final Map<String, Object> validResult = base.toEventResult("orci", prefix);
 
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
-    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
     when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
         .thenReturn(
             List.of(
@@ -728,6 +731,62 @@ class RecognitionResultHandlerTest {
   }
 
   @Test
+  void rejectsResultForClosedVersion() {
+    UUID scoreId = Ids.next();
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
+        .thenReturn(
+            List.of(
+                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+
+    ScoreVersion discarded = draftVersion(scoreId);
+    discarded.discard(NOW);
+    UUID discardedVersionId = discarded.getId();
+    UUID discardedJobId = Ids.next();
+    String discardedPrefix =
+        NotationJsonFixtures.attemptPrefix(discardedVersionId, discardedJobId, 1);
+    Artifact discardedNotation =
+        NotationJsonFixtures.twoPartStandard(discardedJobId, discardedVersionId, Ids.next());
+    when(scoreVersions.findById(discardedVersionId)).thenReturn(Optional.of(discarded));
+    when(objectStore.read(eq(discardedPrefix + "notation.json"), anyLong()))
+        .thenReturn(discardedNotation.bytes());
+    JobView discardedJob = runningJob(discardedJobId, discardedVersionId, 1);
+    JobOutcome discardedOutcome =
+        new JobOutcome(
+            discardedPrefix,
+            "worker/1.0",
+            discardedNotation.toEventResult("orci", discardedPrefix));
+
+    assertThatThrownBy(() -> handler.apply(discardedJob, discardedOutcome))
+        .isInstanceOf(ResultInvalidException.class)
+        .hasMessageContaining("DISCARDED");
+
+    ScoreVersion superseded = draftVersion(scoreId);
+    superseded.publish(Ids.next(), NOW);
+    superseded.supersede(NOW);
+    UUID supersededVersionId = superseded.getId();
+    UUID supersededJobId = Ids.next();
+    String supersededPrefix =
+        NotationJsonFixtures.attemptPrefix(supersededVersionId, supersededJobId, 1);
+    Artifact supersededNotation =
+        NotationJsonFixtures.twoPartStandard(supersededJobId, supersededVersionId, Ids.next());
+    when(scoreVersions.findById(supersededVersionId)).thenReturn(Optional.of(superseded));
+    when(objectStore.read(eq(supersededPrefix + "notation.json"), anyLong()))
+        .thenReturn(supersededNotation.bytes());
+    JobView supersededJob = runningJob(supersededJobId, supersededVersionId, 1);
+    JobOutcome supersededOutcome =
+        new JobOutcome(
+            supersededPrefix,
+            "worker/1.0",
+            supersededNotation.toEventResult("orci", supersededPrefix));
+
+    assertThatThrownBy(() -> handler.apply(supersededJob, supersededOutcome))
+        .isInstanceOf(ResultInvalidException.class)
+        .hasMessageContaining("SUPERSEDED");
+
+    verifyNoInteractions(objectStore, measures, elements);
+  }
+
+  @Test
   void onFailedDeletesAllAttemptPrefixesBestEffortEvenWhenOneFails() {
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
@@ -751,6 +810,10 @@ class RecognitionResultHandlerTest {
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", result)))
         .isInstanceOf(ResultInvalidException.class);
     verifyNoInteractions(measures, elements);
+  }
+
+  private static ScoreVersion draftVersion(UUID scoreId) {
+    return new ScoreVersion(scoreId, null, null, null, NOW);
   }
 
   private static JobView runningJob(UUID jobId, UUID versionId, int attempt) {

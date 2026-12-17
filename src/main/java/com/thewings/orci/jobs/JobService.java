@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,6 +40,15 @@ public class JobService {
    * Error code recorded when a {@code RUNNING} job exceeds {@code orci.jobs.recognition-timeout}.
    */
   public static final String TIMEOUT_ERROR_CODE = "timeout";
+
+  /** Error code recorded when an active job is cancelled because its version was discarded. */
+  public static final String VERSION_DISCARDED = "version_discarded";
+
+  /**
+   * Error code recorded when an active job is cancelled because its version was superseded by a
+   * newer published version.
+   */
+  public static final String VERSION_SUPERSEDED = "version_superseded";
 
   private final ProcessingJobRepository jobs;
   private final JobOutboxRepository outbox;
@@ -180,6 +190,54 @@ public class JobService {
       return;
     }
     applyFail(job, errorCode, clock.instant());
+  }
+
+  /**
+   * Cancels all {@code QUEUED} and {@code RUNNING} jobs on {@code versionId} by locking them with
+   * {@code FOR UPDATE}, transitioning each to terminal {@code FAILED} with {@code errorCode}, and
+   * invoking {@link JobResultHandler#onFailed} in the same transaction.
+   *
+   * @param versionId score version whose active jobs should be cancelled
+   * @param errorCode terminal error code recorded on each cancelled job
+   * @return number of jobs cancelled
+   */
+  @Transactional
+  public int cancelActive(UUID versionId, String errorCode) {
+    return cancelActive(versionId, errorCode, EnumSet.allOf(JobType.class));
+  }
+
+  /**
+   * Cancels all {@code QUEUED} and {@code RUNNING} jobs on {@code versionId} whose type is in
+   * {@code types} by locking active job rows with {@code FOR UPDATE}, transitioning each matching
+   * job to terminal {@code FAILED} with {@code errorCode}, and invoking {@link
+   * JobResultHandler#onFailed} in the same transaction.
+   *
+   * @param versionId score version whose matching active jobs should be cancelled
+   * @param errorCode terminal error code recorded on each cancelled job
+   * @param types job types eligible for cancellation
+   * @return number of jobs cancelled
+   */
+  @Transactional
+  public int cancelActive(UUID versionId, String errorCode, Set<JobType> types) {
+    Objects.requireNonNull(versionId, "versionId");
+    Objects.requireNonNull(errorCode, "errorCode");
+    Objects.requireNonNull(types, "types");
+    if (types.isEmpty()) {
+      return 0;
+    }
+    List<ProcessingJob> active = jobs.findActiveByVersionIdOrderByIdAscForUpdate(versionId);
+    if (active.isEmpty()) {
+      return 0;
+    }
+    Instant now = clock.instant();
+    int cancelled = 0;
+    for (ProcessingJob job : active) {
+      if (types.contains(job.getJobType())) {
+        applyFail(job, errorCode, now);
+        cancelled++;
+      }
+    }
+    return cancelled;
   }
 
   /**

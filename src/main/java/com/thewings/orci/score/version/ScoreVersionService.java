@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -213,6 +214,10 @@ public class ScoreVersionService {
 
     Instant now = clock.instant();
     if (currentActive.isPresent()) {
+      // Lock order: score lock -> job rows (cancelActive) -> version update.
+      // The worker event path locks only the job row and must never take the score lock.
+      jobService.cancelActive(
+          currentActiveId, JobService.VERSION_SUPERSEDED, Set.of(JobType.RECOGNITION));
       // Partial unique index ux_score_version_one_active is checked per statement:
       // persist and flush SUPERSEDED before activating the new version.
       currentActive.get().supersede(now);
@@ -229,7 +234,8 @@ public class ScoreVersionService {
   }
 
   /**
-   * Discards a {@code DRAFT} version ({@code AUTHOR(v) ∨ ABOVE_AUTHOR(v)}).
+   * Discards a {@code DRAFT} version ({@code AUTHOR(v) ∨ ABOVE_AUTHOR(v)}) and cancels any active
+   * jobs on it with {@link JobService#VERSION_DISCARDED}.
    *
    * @throws DomainException {@code 409 NOT_DRAFT} when the version is not a {@code DRAFT}
    */
@@ -241,6 +247,9 @@ public class ScoreVersionService {
     if (!version.isDraft()) {
       throw new DomainException(ApiErrorCode.NOT_DRAFT);
     }
+    // Lock order: score lock -> job rows (cancelActive) -> version update.
+    // The worker event path locks only the job row and must never take the score lock.
+    jobService.cancelActive(version.getId(), JobService.VERSION_DISCARDED);
     version.discard(clock.instant());
     versions.flush();
     return toResponse(version);

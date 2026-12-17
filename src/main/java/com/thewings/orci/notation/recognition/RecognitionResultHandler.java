@@ -16,6 +16,7 @@ import com.thewings.orci.notation.MusicElementRepository;
 import com.thewings.orci.notation.RecognitionStatus;
 import com.thewings.orci.score.ScorePart;
 import com.thewings.orci.score.ScorePartRepository;
+import com.thewings.orci.score.ScoreVersion;
 import com.thewings.orci.score.ScoreVersionRepository;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -137,6 +138,16 @@ public class RecognitionResultHandler implements JobResultHandler {
     Objects.requireNonNull(job, "job");
     Objects.requireNonNull(outcome, "outcome");
 
+    ScoreVersion version =
+        scoreVersions
+            .findById(job.versionId())
+            .orElseThrow(
+                () -> new ResultInvalidException("ScoreVersion not found: " + job.versionId()));
+    if (!version.isDraft() && !version.isActive()) {
+      throw new ResultInvalidException(
+          "ScoreVersion %s is closed (%s)".formatted(job.versionId(), version.getVersionStatus()));
+    }
+
     if (job.attempt() < 1) {
       throw new ResultInvalidException("Recognition job attempt must be >= 1: " + job.attempt());
     }
@@ -151,11 +162,7 @@ public class RecognitionResultHandler implements JobResultHandler {
     byte[] rawBytes = readAndVerifyNotationBytes(metadata.notation());
     ParsedNotation parsed = parseAndValidateNotation(rawBytes, job, metadata.summary());
 
-    UUID scoreId =
-        scoreVersions
-            .findScoreIdById(job.versionId())
-            .orElseThrow(
-                () -> new ResultInvalidException("ScoreVersion not found: " + job.versionId()));
+    UUID scoreId = version.getScoreId();
     List<ScorePart> existingParts = scoreParts.findByScoreIdOrderByIdAsc(scoreId);
     if (existingParts.size() != parsed.parts().size()) {
       throw new ResultInvalidException(
