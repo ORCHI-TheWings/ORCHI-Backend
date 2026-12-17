@@ -159,4 +159,42 @@ public class PracticeSession extends UuidEntity {
   public String getRequestFingerprint() {
     return requestFingerprint;
   }
+
+  /** Reports whether this session is still {@link SessionStatus#IN_PROGRESS}. */
+  public boolean isInProgress() {
+    return sessionStatus == SessionStatus.IN_PROGRESS;
+  }
+
+  /**
+   * Closes an in-progress session as {@link SessionStatus#ENDED} or {@link SessionStatus#ABORTED}.
+   *
+   * @param status closing status ({@code ENDED} or {@code ABORTED})
+   * @param endedAt session end time in UTC; required for {@code ENDED}, nullable for {@code
+   *     ABORTED} when no runs were recorded
+   * @param creditedSeconds credited practice duration in seconds (non-negative)
+   * @throws IllegalStateException if the session is already closed
+   * @throws IllegalArgumentException if {@code status} is not a closing status, {@code endedAt} is
+   *     missing for {@code ENDED} or earlier than {@code startedAt}, or {@code creditedSeconds} is
+   *     negative
+   */
+  public void end(SessionStatus status, Instant endedAt, long creditedSeconds) {
+    if (!isInProgress()) {
+      throw new IllegalStateException("PracticeSession " + getId() + " is already closed");
+    }
+    if (status != SessionStatus.ENDED && status != SessionStatus.ABORTED) {
+      throw new IllegalArgumentException("Closing status must be ENDED or ABORTED: " + status);
+    }
+    if (status == SessionStatus.ENDED && endedAt == null) {
+      throw new IllegalArgumentException("endedAt is required when status is ENDED");
+    }
+    if (endedAt != null && endedAt.isBefore(startedAt)) {
+      throw new IllegalArgumentException("endedAt must not be before startedAt");
+    }
+    if (creditedSeconds < 0L) {
+      throw new IllegalArgumentException("creditedSeconds must not be negative");
+    }
+    this.sessionStatus = status;
+    this.endedAt = endedAt;
+    this.creditedSeconds = creditedSeconds;
+  }
 }
