@@ -36,7 +36,7 @@
 
 ## 1. 목표
 
-앱이 API 명세 v1.0의 81개 연산을 `/api/v1`에서 명세대로 쓸 수 있게 한다. 인식 작업은 AI 연동 명세 계약 2대로 AI 서버의 큐에 보내고, 결과를 받아 마디·요소로 적재한다.
+앱이 API 명세 v1.0의 81개 연산과 팀이 더한 전체 기간 연습시간 조회(D20), 합계 82개 연산을 `/api/v1`에서 명세대로 쓸 수 있게 한다. 인식 작업은 AI 연동 명세 계약 2대로 AI 서버의 큐에 보내고, 결과를 받아 마디·요소로 적재한다.
 
 기준 문서는 `docs/architecture/orci-service-design/`의 `api-spec.md`, `openapi.yaml`, `erd.mmd`(개정 18), `entities.md`(v0.17)와 `docs/architecture/orci-be2ai/`의 `ai-backend-spec.md`(계약 2), `ai-backend-mvp.md`다. AI 연동 명세는 ORCI-Docs 브랜치 `docs/ai-backend-integration-spec`의 커밋 `83b690f`를 기준으로 한다(`main`에 병합 전 초안).
 
@@ -45,7 +45,7 @@
 ### 이번에 만드는 것
 
 - Entity 19개와 DB 스키마
-- API 81개 전부
+- API 82개 전부(명세 81개 + 전체 기간 연습시간 조회)
 - 작업(ProcessingJob) 행 생성 규칙과 상태 전이: 파일 등록 때 인식 작업, 배포 때 반주 작업, 요청 때 PDF 작업
 - AI 연동(인식만): 작업 제출과 같은 트랜잭션의 outbox, 큐 발행(릴레이), 이벤트 소비, 시도 번호에 따른 재시도 3회, 시간 초과와 잃어버린 발행을 찾는 감시, `notation.json` 검증과 마디·요소 적재
 - 악보 원본 업로드와 다운로드(presigned URL, 검증, 최종 위치로 복사)
@@ -132,10 +132,10 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | 10 | `feat/ai-queue-transport` | 큐 발행(릴레이), 이벤트 소비, 감시 스케줄, ElasticMQ 테스트와 로컬 compose, 가짜 워커 | 0 |
 | 11 | `feat/annotations-accompaniment` | 필기, 배포 때 개인 필기 이월, 반주 조회 | 7 |
 | 12 | `feat/processing-jobs-api` | 작업 조회, PDF 작업 요청과 재사용 | 3 |
-| 13 | `feat/practice-sessions` | 세션·회차·피드백·리포트, 연습시간 통계 | 12 |
+| 13 | `feat/practice-sessions` | 세션·회차·피드백·리포트, 연습시간 통계·전체 기간 조회 | 13 |
 | 14 | `feat/retention-cleanup` | 방치 세션 정리, 14일 보관 삭제(인식 결과는 작업 접두사째), 82개 연산 계약 검사 | 0 |
 
-합계 81개다.
+합계 82개다(명세 81개 + D20의 전체 기간 연습시간 조회).
 
 ## 6. 기능 하나를 병합하기까지
 
