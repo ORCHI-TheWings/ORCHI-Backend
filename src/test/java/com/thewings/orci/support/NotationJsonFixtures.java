@@ -200,7 +200,7 @@ public final class NotationJsonFixtures {
           element.put("beatOffset", elementInput.beatOffset());
           element.put("duration", elementInput.duration());
           element.set("valuePayload", MAPPER.valueToTree(elementInput.valuePayload()));
-          element.set("sourcePosition", MAPPER.valueToTree(elementInput.sourcePosition()));
+          element.set("sourcePosition", normalizeSourcePosition(elementInput.sourcePosition()));
           element.put("recognitionStatus", elementInput.recognitionStatus().name());
           element.putNull("confidence");
 
@@ -316,6 +316,23 @@ public final class NotationJsonFixtures {
     putNoBboxSourcePosition(element, 0);
     element.put("recognitionStatus", recognitionStatus);
     element.putNull("confidence");
+  }
+
+  private static ObjectNode normalizeSourcePosition(Map<String, Object> raw) {
+    ObjectNode node = (ObjectNode) MAPPER.valueToTree(raw);
+    if (!node.has("fileOrder")) {
+      int order =
+          node.has("page")
+                  && node.get("page").isIntegralNumber()
+                  && node.get("page").intValue() >= 0
+              ? node.get("page").intValue()
+              : 0;
+      node.put("fileOrder", order);
+    }
+    if (!node.has("bbox")) {
+      node.putNull("bbox");
+    }
+    return node;
   }
 
   private static void putNoBboxSourcePosition(ObjectNode target, int fileOrder) {

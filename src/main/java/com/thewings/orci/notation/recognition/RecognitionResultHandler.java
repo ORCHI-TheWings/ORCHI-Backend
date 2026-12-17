@@ -17,6 +17,7 @@ import com.thewings.orci.notation.RecognitionStatus;
 import com.thewings.orci.score.ScorePart;
 import com.thewings.orci.score.ScorePartRepository;
 import com.thewings.orci.score.ScoreVersionRepository;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -30,10 +31,12 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -54,6 +57,7 @@ public class RecognitionResultHandler implements JobResultHandler {
 
   private static final int EXPECTED_SCHEMA_VERSION = 2;
   private static final int SHA256_HEX_LENGTH = 64;
+  private static final int MAX_BEAT_OFFSET_SCALE = 6;
   private static final String USER_KEY_PREFIX = "usr-";
   private static final String NOTATION_FILENAME = "notation.json";
 
@@ -64,6 +68,7 @@ public class RecognitionResultHandler implements JobResultHandler {
   private final MeasureRepository measures;
   private final MusicElementRepository elements;
   private final RecognitionResultProperties properties;
+  private final String storageBucket;
 
   /** Creates a recognition result handler backed by object storage and notation repositories. */
   public RecognitionResultHandler(
@@ -73,7 +78,8 @@ public class RecognitionResultHandler implements JobResultHandler {
       ScorePartRepository scoreParts,
       MeasureRepository measures,
       MusicElementRepository elements,
-      RecognitionResultProperties properties) {
+      RecognitionResultProperties properties,
+      @Value("${orci.storage.bucket:orci}") String storageBucket) {
     this.objectStore = Objects.requireNonNull(objectStore, "objectStore");
     this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     this.scoreVersions = Objects.requireNonNull(scoreVersions, "scoreVersions");
@@ -81,6 +87,10 @@ public class RecognitionResultHandler implements JobResultHandler {
     this.measures = Objects.requireNonNull(measures, "measures");
     this.elements = Objects.requireNonNull(elements, "elements");
     this.properties = Objects.requireNonNull(properties, "properties");
+    if (storageBucket == null || storageBucket.isBlank()) {
+      throw new IllegalArgumentException("storageBucket must not be blank");
+    }
+    this.storageBucket = storageBucket;
   }
 
   @Override
@@ -145,6 +155,12 @@ public class RecognitionResultHandler implements JobResultHandler {
       throw new ResultInvalidException("Recognition event result is missing");
     }
     Map<?, ?> notationMap = requireMap(result.get("notation"), "result.notation");
+    String bucket = requireNonBlankString(notationMap.get("bucket"), "result.notation.bucket");
+    if (!storageBucket.equals(bucket)) {
+      throw new ResultInvalidException(
+          "result.notation.bucket '%s' does not match configured bucket '%s'"
+              .formatted(bucket, storageBucket));
+    }
     String key = requireNonBlankString(notationMap.get("key"), "result.notation.key");
     String expectedKey = expectedPrefix + NOTATION_FILENAME;
     if (!expectedKey.equals(key)) {
@@ -204,7 +220,11 @@ public class RecognitionResultHandler implements JobResultHandler {
       byte[] rawBytes, JobView job, SummaryCounts expectedSummary) {
     JsonNode root;
     try {
-      root = objectMapper.readTree(rawBytes);
+      root =
+          objectMapper
+              .reader()
+              .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+              .readTree(rawBytes);
     } catch (JacksonException exception) {
       throw new ResultInvalidException("notation.json is not valid JSON", exception);
     }
@@ -229,15 +249,7 @@ public class RecognitionResultHandler implements JobResultHandler {
               .formatted(fileVersionId, job.versionId()));
     }
 
-    JsonNode pagesNode = root.get("pages");
-    if (pagesNode == null || !pagesNode.isArray()) {
-      throw new ResultInvalidException("notation.json pages must be an array");
-    }
-    for (JsonNode page : pagesNode) {
-      if (page == null || !page.isObject()) {
-        throw new ResultInvalidException("notation.json pages[] entries must be objects");
-      }
-    }
+    Set<Integer> pageFileOrders = parseAndValidatePages(root.get("pages"));
 
     JsonNode partsNode = root.get("parts");
     if (partsNode == null || !partsNode.isArray() || partsNode.isEmpty()) {
@@ -298,7 +310,10 @@ public class RecognitionResultHandler implements JobResultHandler {
           throw new ResultInvalidException(
               "Measure playOrder must be >= 1 for '%s': %d".formatted(measureStableKey, playOrder));
         }
-        requireJsonObject(measureNode, "sourcePosition");
+        validateSourcePosition(
+            requireJsonObject(measureNode, "sourcePosition"),
+            pageFileOrders,
+            "measure '" + measureStableKey + "'");
 
         JsonNode elementsNode = measureNode.get("elements");
         if (elementsNode == null || !elementsNode.isArray()) {
@@ -307,6 +322,7 @@ public class RecognitionResultHandler implements JobResultHandler {
         }
 
         List<ParsedElement> parsedElements = new ArrayList<>(elementsNode.size());
+        BigDecimal previousBeatOffset = null;
         for (int elementOrdinal = 0; elementOrdinal < elementsNode.size(); elementOrdinal++) {
           JsonNode elementNode = elementsNode.get(elementOrdinal);
           if (elementNode == null || !elementNode.isObject()) {
@@ -327,11 +343,20 @@ public class RecognitionResultHandler implements JobResultHandler {
                     .formatted(elementStableKey, job.versionId()));
           }
 
-          ElementType elementType = parseElementType(elementNode);
-          double beatOffset = requireJsonNonNegativeDouble(elementNode, "beatOffset");
+          final ElementType elementType = parseElementType(elementNode);
+          BigDecimal beatOffsetDecimal = requireJsonBeatOffset(elementNode);
+          if (previousBeatOffset != null && beatOffsetDecimal.compareTo(previousBeatOffset) < 0) {
+            throw new ResultInvalidException(
+                "Measure '%s' elements must be sorted by beatOffset ascending: %s followed %s"
+                    .formatted(measureStableKey, beatOffsetDecimal, previousBeatOffset));
+          }
+          previousBeatOffset = beatOffsetDecimal;
+          double beatOffset = beatOffsetDecimal.doubleValue();
           double duration = requireJsonNonNegativeDouble(elementNode, "duration");
           JsonNode valuePayloadNode = requireJsonObject(elementNode, "valuePayload");
           JsonNode sourcePositionNode = requireJsonObject(elementNode, "sourcePosition");
+          validateSourcePosition(
+              sourcePositionNode, pageFileOrders, "element '" + elementStableKey + "'");
           RecognitionStatus recognitionStatus = parseRecognitionStatus(elementNode);
           validateOptionalConfidence(elementNode);
 
@@ -516,6 +541,97 @@ public class RecognitionResultHandler implements JobResultHandler {
       throw new ResultInvalidException(field + " out of int range");
     }
     return (int) parsed;
+  }
+
+  private static Set<Integer> parseAndValidatePages(JsonNode pagesNode) {
+    if (pagesNode == null || !pagesNode.isArray() || pagesNode.isEmpty()) {
+      throw new ResultInvalidException("notation.json pages must be a non-empty array");
+    }
+    Set<Integer> pageFileOrders = new HashSet<>();
+    for (int i = 0; i < pagesNode.size(); i++) {
+      JsonNode page = pagesNode.get(i);
+      if (page == null || !page.isObject()) {
+        throw new ResultInvalidException("notation.json pages[%d] must be an object".formatted(i));
+      }
+      if (page.has("fileId")) {
+        requireJsonUuid(page, "fileId");
+      }
+      int fileOrder = requireJsonInt(page, "fileOrder");
+      if (fileOrder < 0) {
+        throw new ResultInvalidException(
+            "notation.json pages[%d].fileOrder must be >= 0: %d".formatted(i, fileOrder));
+      }
+      if (!pageFileOrders.add(fileOrder)) {
+        throw new ResultInvalidException(
+            "Duplicate fileOrder %d in notation.json pages[]".formatted(fileOrder));
+      }
+      int width = requireJsonInt(page, "width");
+      if (width <= 0) {
+        throw new ResultInvalidException(
+            "notation.json pages[%d].width must be > 0: %d".formatted(i, width));
+      }
+      int height = requireJsonInt(page, "height");
+      if (height <= 0) {
+        throw new ResultInvalidException(
+            "notation.json pages[%d].height must be > 0: %d".formatted(i, height));
+      }
+    }
+    return pageFileOrders;
+  }
+
+  private static void validateSourcePosition(
+      JsonNode sourcePositionNode, Set<Integer> pageFileOrders, String ownerLabel) {
+    int fileOrder = requireJsonInt(sourcePositionNode, "fileOrder");
+    if (!pageFileOrders.contains(fileOrder)) {
+      throw new ResultInvalidException(
+          "sourcePosition.fileOrder %d on %s is not present in pages[]"
+              .formatted(fileOrder, ownerLabel));
+    }
+    if (!sourcePositionNode.has("bbox")) {
+      throw new ResultInvalidException(
+          "sourcePosition.bbox is required on %s".formatted(ownerLabel));
+    }
+    JsonNode bboxNode = sourcePositionNode.get("bbox");
+    if (bboxNode.isNull()) {
+      return;
+    }
+    if (!bboxNode.isObject()) {
+      throw new ResultInvalidException(
+          "sourcePosition.bbox on %s must be null or an object".formatted(ownerLabel));
+    }
+    int x = requireJsonInt(bboxNode, "x");
+    int y = requireJsonInt(bboxNode, "y");
+    int width = requireJsonInt(bboxNode, "width");
+    int height = requireJsonInt(bboxNode, "height");
+    if (x < 0 || y < 0) {
+      throw new ResultInvalidException(
+          "sourcePosition.bbox x and y on %s must be >= 0 (x=%d, y=%d)"
+              .formatted(ownerLabel, x, y));
+    }
+    if (width <= 0 || height <= 0) {
+      throw new ResultInvalidException(
+          "sourcePosition.bbox width and height on %s must be > 0 (width=%d, height=%d)"
+              .formatted(ownerLabel, width, height));
+    }
+  }
+
+  private static BigDecimal requireJsonBeatOffset(JsonNode elementNode) {
+    JsonNode node = elementNode.get("beatOffset");
+    if (node == null || !node.isNumber()) {
+      throw new ResultInvalidException("beatOffset must be a number");
+    }
+    BigDecimal decimal = node.decimalValue();
+    double asDouble = decimal.doubleValue();
+    if (!Double.isFinite(asDouble) || decimal.compareTo(BigDecimal.ZERO) < 0) {
+      throw new ResultInvalidException("beatOffset must be a finite number >= 0");
+    }
+    int scale = decimal.stripTrailingZeros().scale();
+    if (scale > MAX_BEAT_OFFSET_SCALE) {
+      throw new ResultInvalidException(
+          "beatOffset must have at most %d decimal places: %s"
+              .formatted(MAX_BEAT_OFFSET_SCALE, decimal.toPlainString()));
+    }
+    return decimal;
   }
 
   private static int requireJsonInt(JsonNode parent, String field) {

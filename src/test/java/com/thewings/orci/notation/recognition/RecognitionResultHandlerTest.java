@@ -21,18 +21,23 @@ import com.thewings.orci.jobs.JobView;
 import com.thewings.orci.jobs.ResultInvalidException;
 import com.thewings.orci.notation.MeasureRepository;
 import com.thewings.orci.notation.MusicElementRepository;
+import com.thewings.orci.score.ScorePart;
 import com.thewings.orci.score.ScorePartRepository;
 import com.thewings.orci.score.ScoreVersionRepository;
 import com.thewings.orci.support.NotationJsonFixtures;
 import com.thewings.orci.support.NotationJsonFixtures.Artifact;
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -70,7 +75,8 @@ class RecognitionResultHandlerTest {
             scoreParts,
             measures,
             elements,
-            new RecognitionResultProperties(DataSize.ofMegabytes(10)));
+            new RecognitionResultProperties(DataSize.ofMegabytes(10)),
+            "orci");
   }
 
   @Test
@@ -155,6 +161,212 @@ class RecognitionResultHandlerTest {
     notationRef.put("key", "recognition/other/notation.json");
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", badKeyResult)))
         .isInstanceOf(ResultInvalidException.class);
+  }
+
+  @Test
+  void rejectsInvalidPagesCoordinatesOrderingScaleAndBucket() {
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    JobView job = runningJob(jobId, versionId, 1);
+    String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+
+    // 1a. Empty pages[]
+    ObjectNode emptyPages = NotationJsonFixtures.parseObject(base.bytes());
+    emptyPages.putArray("pages");
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(emptyPages, base.summary()));
+
+    // 1b. Negative fileOrder in pages[]
+    ObjectNode negativeFileOrder = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) negativeFileOrder.get("pages").get(0)).put("fileOrder", -1);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(negativeFileOrder, base.summary()));
+
+    // 1c. Duplicate fileOrder in pages[]
+    ObjectNode duplicatePageOrder = NotationJsonFixtures.parseObject(base.bytes());
+    ArrayNode dupPages = (ArrayNode) duplicatePageOrder.get("pages");
+    ObjectNode secondPage = dupPages.addObject();
+    secondPage.put("fileId", Ids.next().toString());
+    secondPage.put("fileOrder", 0);
+    secondPage.put("width", 2480);
+    secondPage.put("height", 3508);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(duplicatePageOrder, base.summary()));
+
+    // 1d. Non-positive page width and height
+    ObjectNode zeroWidth = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) zeroWidth.get("pages").get(0)).put("width", 0);
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(zeroWidth, base.summary()));
+
+    ObjectNode negativeHeight = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) negativeHeight.get("pages").get(0)).put("height", -10);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(negativeHeight, base.summary()));
+
+    // 2a. Measure sourcePosition.fileOrder not in pages[]
+    ObjectNode unknownMeasurePage = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode)
+            unknownMeasurePage.get("parts").get(0).get("measures").get(0).get("sourcePosition"))
+        .put("fileOrder", 99);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(unknownMeasurePage, base.summary()));
+
+    // 2b. Element sourcePosition.fileOrder not in pages[]
+    ObjectNode unknownElementPage = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode)
+            unknownElementPage
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("sourcePosition"))
+        .put("fileOrder", 1);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(unknownElementPage, base.summary()));
+
+    // 2c. Element sourcePosition missing bbox key
+    ObjectNode missingBbox = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode)
+            missingBbox
+                .get("parts")
+                .get(0)
+                .get("measures")
+                .get(0)
+                .get("elements")
+                .get(0)
+                .get("sourcePosition"))
+        .remove("bbox");
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(missingBbox, base.summary()));
+
+    // 2d. Negative bbox x / y
+    ObjectNode negativeBboxX = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode badBboxX =
+        ((ObjectNode)
+                negativeBboxX
+                    .get("parts")
+                    .get(0)
+                    .get("measures")
+                    .get(0)
+                    .get("elements")
+                    .get(0)
+                    .get("sourcePosition"))
+            .putObject("bbox");
+    badBboxX.put("x", -1);
+    badBboxX.put("y", 10);
+    badBboxX.put("width", 20);
+    badBboxX.put("height", 30);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(negativeBboxX, base.summary()));
+
+    // 2e. Non-positive bbox width / height and non-integer bbox coordinates
+    ObjectNode zeroBboxWidth = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode badBboxW =
+        ((ObjectNode)
+                zeroBboxWidth.get("parts").get(0).get("measures").get(0).get("sourcePosition"))
+            .putObject("bbox");
+    badBboxW.put("x", 0);
+    badBboxW.put("y", 0);
+    badBboxW.put("width", 0);
+    badBboxW.put("height", 30);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(zeroBboxWidth, base.summary()));
+
+    ObjectNode floatBboxY = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode badBboxY =
+        ((ObjectNode)
+                floatBboxY
+                    .get("parts")
+                    .get(0)
+                    .get("measures")
+                    .get(0)
+                    .get("elements")
+                    .get(0)
+                    .get("sourcePosition"))
+            .putObject("bbox");
+    badBboxY.put("x", 10);
+    badBboxY.put("y", 10.5);
+    badBboxY.put("width", 20);
+    badBboxY.put("height", 30);
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(floatBboxY, base.summary()));
+
+    // 3a. Unsorted beatOffset within a measure
+    ObjectNode unsortedBeats = NotationJsonFixtures.parseObject(base.bytes());
+    ArrayNode m2Elements =
+        (ArrayNode) unsortedBeats.get("parts").get(0).get("measures").get(1).get("elements");
+    ((ObjectNode) m2Elements.get(0)).put("beatOffset", 2.0);
+    ((ObjectNode) m2Elements.get(1)).put("beatOffset", 1.0);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(unsortedBeats, base.summary()));
+
+    // 3b. beatOffset with more than 6 decimal places
+    ObjectNode tooManyDecimals = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) tooManyDecimals.get("parts").get(0).get("measures").get(0).get("elements").get(0))
+        .put("beatOffset", new BigDecimal("0.1234567"));
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(tooManyDecimals, base.summary()));
+
+    // 4a. Wrong bucket in event result.notation.bucket
+    Map<String, Object> wrongBucketResult = base.toEventResult("other-bucket", prefix);
+    assertThatThrownBy(
+            () -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", wrongBucketResult)))
+        .isInstanceOf(ResultInvalidException.class);
+
+    // 4b. Missing bucket in event result.notation
+    Map<String, Object> missingBucketResult = base.toEventResult("orci", prefix);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> missingBucketRef =
+        (Map<String, Object>) missingBucketResult.get("notation");
+    missingBucketRef.remove("bucket");
+    assertThatThrownBy(
+            () -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", missingBucketResult)))
+        .isInstanceOf(ResultInvalidException.class);
+    verifyNoInteractions(measures, elements);
+  }
+
+  @Test
+  void acceptsValidBboxAndSixDecimalBeatOffsetInAscendingOrder() {
+    final UUID scoreId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    final JobView job = runningJob(jobId, versionId, 1);
+    final String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+
+    ObjectNode valid = NotationJsonFixtures.parseObject(base.bytes());
+    ObjectNode firstMeasure = (ObjectNode) valid.get("parts").get(0).get("measures").get(0);
+    ObjectNode measureBbox = ((ObjectNode) firstMeasure.get("sourcePosition")).putObject("bbox");
+    measureBbox.put("x", 0);
+    measureBbox.put("y", 0);
+    measureBbox.put("width", 520);
+    measureBbox.put("height", 180);
+
+    ObjectNode firstElem = (ObjectNode) firstMeasure.get("elements").get(0);
+    firstElem.put("beatOffset", new BigDecimal("0.333333"));
+    ObjectNode elemBbox = ((ObjectNode) firstElem.get("sourcePosition")).putObject("bbox");
+    elemBbox.put("x", 12);
+    elemBbox.put("y", 24);
+    elemBbox.put("width", 20);
+    elemBbox.put("height", 60);
+    ((ObjectNode) firstMeasure.get("elements").get(1))
+        .put("beatOffset", new BigDecimal("0.333333"));
+
+    Artifact artifact = NotationJsonFixtures.fromNode(valid, base.summary());
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(artifact.bytes());
+    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
+        .thenReturn(
+            List.of(
+                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+
+    handler.apply(
+        job, new JobOutcome(prefix, "worker/1.0", artifact.toEventResult("orci", prefix)));
+
+    verify(measures).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
+    verify(elements).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
   }
 
   @Test

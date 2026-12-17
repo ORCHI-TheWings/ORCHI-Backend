@@ -35,6 +35,7 @@ import com.thewings.orci.support.NotationJsonFixtures.Artifact;
 import com.thewings.orci.support.OrgFixtures;
 import com.thewings.orci.support.ScoreFixtures;
 import com.thewings.orci.support.StorageFixtures;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -451,6 +452,80 @@ class RecognitionResultIT extends IntegrationTestBase {
     assertThat(jobKFinal.errorCode()).isEqualTo("pipeline_error");
     assertThat(jobKFinal.finishedAt()).isEqualTo(NOW);
     assertThat(objectStore.listKeys(jobRootPrefix)).isEmpty();
+  }
+
+  /**
+   * F10: malformed pages, sourcePosition/bbox coordinates, unsorted or >6-decimal beatOffset, and
+   * mismatched result.notation.bucket all end in FAILED result_invalid with zero DB writes.
+   */
+  @Test
+  void malformedPagesCoordinatesBeatOffsetAndBucketFailWithoutWrites() throws Exception {
+    Account leader = auth.newAccount("f10-leader");
+    String bucket = storageProperties.bucket();
+
+    // 1. Empty pages[]
+    DraftFixture d1 = createRunningTwoPartDraft(leader, "F10-pages");
+    Artifact a1 = NotationJsonFixtures.twoPartStandard(d1.jobId(), d1.versionId(), d1.fileId());
+    ObjectNode n1 = NotationJsonFixtures.parseObject(a1.bytes());
+    n1.putArray("pages");
+    Artifact m1 = NotationJsonFixtures.fromNode(n1, a1.summary());
+    String p1 = NotationJsonFixtures.attemptPrefix(d1.versionId(), d1.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p1, m1);
+    assertInvalidResultFailsCleanly(leader, d1, m1.toEventResult(bucket, p1));
+
+    // 2. sourcePosition with unknown fileOrder / invalid bbox
+    DraftFixture d2 = createRunningTwoPartDraft(leader, "F10-sourcepos");
+    Artifact a2 = NotationJsonFixtures.twoPartStandard(d2.jobId(), d2.versionId(), d2.fileId());
+    ObjectNode n2 = NotationJsonFixtures.parseObject(a2.bytes());
+    ObjectNode badBbox =
+        ((ObjectNode)
+                n2.get("parts")
+                    .get(0)
+                    .get("measures")
+                    .get(0)
+                    .get("elements")
+                    .get(0)
+                    .get("sourcePosition"))
+            .putObject("bbox");
+    badBbox.put("x", 10);
+    badBbox.put("y", -5);
+    badBbox.put("width", 20);
+    badBbox.put("height", 40);
+    Artifact m2 = NotationJsonFixtures.fromNode(n2, a2.summary());
+    String p2 = NotationJsonFixtures.attemptPrefix(d2.versionId(), d2.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p2, m2);
+    assertInvalidResultFailsCleanly(leader, d2, m2.toEventResult(bucket, p2));
+
+    // 3a. Unsorted beatOffset within measure
+    DraftFixture d3 = createRunningTwoPartDraft(leader, "F10-unsorted");
+    Artifact a3 = NotationJsonFixtures.twoPartStandard(d3.jobId(), d3.versionId(), d3.fileId());
+    ObjectNode n3 = NotationJsonFixtures.parseObject(a3.bytes());
+    ((ObjectNode) n3.get("parts").get(0).get("measures").get(1).get("elements").get(0))
+        .put("beatOffset", 2.0);
+    ((ObjectNode) n3.get("parts").get(0).get("measures").get(1).get("elements").get(1))
+        .put("beatOffset", 1.0);
+    Artifact m3 = NotationJsonFixtures.fromNode(n3, a3.summary());
+    String p3 = NotationJsonFixtures.attemptPrefix(d3.versionId(), d3.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p3, m3);
+    assertInvalidResultFailsCleanly(leader, d3, m3.toEventResult(bucket, p3));
+
+    // 3b. beatOffset exceeding 6 decimal places
+    DraftFixture d4 = createRunningTwoPartDraft(leader, "F10-scale");
+    Artifact a4 = NotationJsonFixtures.twoPartStandard(d4.jobId(), d4.versionId(), d4.fileId());
+    ObjectNode n4 = NotationJsonFixtures.parseObject(a4.bytes());
+    ((ObjectNode) n4.get("parts").get(0).get("measures").get(0).get("elements").get(0))
+        .put("beatOffset", new BigDecimal("0.1234567"));
+    Artifact m4 = NotationJsonFixtures.fromNode(n4, a4.summary());
+    String p4 = NotationJsonFixtures.attemptPrefix(d4.versionId(), d4.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p4, m4);
+    assertInvalidResultFailsCleanly(leader, d4, m4.toEventResult(bucket, p4));
+
+    // 4. Mismatched result.notation.bucket
+    DraftFixture d5 = createRunningTwoPartDraft(leader, "F10-bucket");
+    Artifact a5 = NotationJsonFixtures.twoPartStandard(d5.jobId(), d5.versionId(), d5.fileId());
+    String p5 = NotationJsonFixtures.attemptPrefix(d5.versionId(), d5.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p5, a5);
+    assertInvalidResultFailsCleanly(leader, d5, a5.toEventResult("wrong-bucket", p5));
   }
 
   private void assertInvalidResultFailsCleanly(
