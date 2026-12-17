@@ -91,4 +91,9 @@ public class AccompanimentPart extends UuidEntity {
   public AvailabilityStatus getAvailabilityStatus() {
     return availabilityStatus;
   }
+
+  /** Reports whether playback data is available for download. */
+  public boolean isAvailable() {
+    return availabilityStatus == AvailabilityStatus.AVAILABLE;
+  }
 }

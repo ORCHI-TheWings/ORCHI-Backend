@@ -118,4 +118,72 @@ public class Annotation extends UuidEntity {
   public boolean isDetached() {
     return detached;
   }
+
+  /** Reports whether this annotation is shared with every viewer of its version. */
+  public boolean isShared() {
+    return visibility == AnnotationVisibility.SHARED;
+  }
+
+  /** Reports whether this annotation is private to its author. */
+  public boolean isPrivate() {
+    return visibility == AnnotationVisibility.PRIVATE;
+  }
+
+  /** Reports whether {@code userId} is the author of this annotation. */
+  public boolean isAuthoredBy(UUID userId) {
+    return userId != null && userId.equals(authorId);
+  }
+
+  /**
+   * Updates the linked measure of this annotation, or {@code null} to unlink it. Attaching a
+   * non-null measure clears {@code detached} so an attached annotation is never detached.
+   */
+  public void changeMeasure(UUID measureId) {
+    this.measureId = measureId;
+    if (measureId != null) {
+      this.detached = false;
+    }
+  }
+
+  /** Updates the serialized JSON source position of this annotation. */
+  public void updateSourcePosition(String sourcePosition) {
+    this.sourcePosition = Objects.requireNonNull(sourcePosition, "sourcePosition");
+  }
+
+  /** Updates the serialized JSON content payload of this annotation. */
+  public void updateContentPayload(String contentPayload) {
+    this.contentPayload = Objects.requireNonNull(contentPayload, "contentPayload");
+  }
+
+  /** Marks this annotation as no longer detached after the user confirms keeping it. */
+  public void clearDetached() {
+    this.detached = false;
+  }
+
+  /**
+   * Creates a new copy of this annotation carried over to {@code targetVersionId} on publish.
+   *
+   * @param targetVersionId newly active version
+   * @param targetMeasureId matched measure in {@code targetVersionId}, or {@code null}
+   * @param detached {@code true} when no matching measure existed in {@code targetVersionId}
+   * @return a new annotation belonging to {@code targetVersionId}
+   * @throws IllegalArgumentException if {@code detached} is {@code true} while {@code
+   *     targetMeasureId} is non-null
+   */
+  public Annotation carryOverTo(UUID targetVersionId, UUID targetMeasureId, boolean detached) {
+    if (detached && targetMeasureId != null) {
+      throw new IllegalArgumentException("detached annotation must not reference a measure");
+    }
+    Annotation copy =
+        new Annotation(
+            targetVersionId,
+            this.authorId,
+            targetMeasureId,
+            this.sourcePosition,
+            this.annotationType,
+            this.contentPayload,
+            this.visibility);
+    copy.detached = detached;
+    return copy;
+  }
 }
