@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.thewings.orci.common.id.Ids;
 import com.thewings.orci.common.json.JsonPayloads;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.notation.MeasureRepository;
@@ -51,6 +52,8 @@ class SessionEndIT extends IntegrationTestBase {
   @Autowired JobService jobService;
   @Autowired JsonPayloads jsonPayloads;
   @Autowired PracticeSessionService sessionService;
+  @Autowired PracticeSessionRepository sessions;
+  @Autowired PracticeReportGenerator reportGenerator;
 
   AuthFixtures auth;
   OrgFixtures org;
@@ -402,5 +405,139 @@ class SessionEndIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.problemRanges.ranges[0].toMeasureId").value(m2.toString()))
         .andExpect(jsonPath("$.problemRanges.ranges[1].fromMeasureId").value(m4.toString()))
         .andExpect(jsonPath("$.problemRanges.ranges[1].toMeasureId").value(m4.toString()));
+  }
+
+  @Test
+  void reportCoverageAndProblemRangesStayScopedToSessionPartAcrossSharedPlayOrders()
+      throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    Account member = auth.newAccount("member");
+
+    UUID root = org.createOrchestra(conductor, "Orchestra");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreTwoParts");
+    UUID part1 = scores.createScorePart(leader, score, "1st");
+    UUID part2 = scores.createScorePart(leader, score, "2nd");
+    UUID va = versions.createFirstDraft(leader, score);
+    Result rec =
+        recognition.complete(
+            va,
+            Spec.of(
+                MeasureSpec.of(
+                    part1,
+                    "p1-m1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "p1-e1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    part1,
+                    "p1-m2",
+                    "2",
+                    2,
+                    ElementSpec.note(
+                        "p1-e2", 0.0, 1.0, Map.of("pitch", "D4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    part1,
+                    "p1-m3",
+                    "3",
+                    3,
+                    ElementSpec.note(
+                        "p1-e3", 0.0, 1.0, Map.of("pitch", "E4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    part2,
+                    "p2-m1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "p2-e1", 0.0, 1.0, Map.of("pitch", "G4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    part2,
+                    "p2-m2",
+                    "2",
+                    2,
+                    ElementSpec.note(
+                        "p2-e2", 0.0, 1.0, Map.of("pitch", "A4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    part2,
+                    "p2-m3",
+                    "3",
+                    3,
+                    ElementSpec.note(
+                        "p2-e3", 0.0, 1.0, Map.of("pitch", "B4"), RecognitionStatus.RECOGNIZED))));
+    UUID p1m1 = rec.measures().get(0).getId();
+    UUID p1m2 = rec.measures().get(1).getId();
+    final UUID p1m3 = rec.measures().get(2).getId();
+    final UUID p2m1 = rec.measures().get(3).getId();
+    versions.publish(leader, va);
+
+    Instant start = NOW.minusSeconds(1800);
+    UUID sessionId = practice.createSession(member, va, part1, start);
+    practice.createRun(
+        member,
+        sessionId,
+        1,
+        start.plusSeconds(60),
+        start.plusSeconds(300),
+        List.of(
+            PracticeFixtures.feedback(p1m1, null, "PITCH", "OUT_OF_RANGE", 0.80),
+            PracticeFixtures.feedback(p1m2, null, "PITCH", "MISSED", 0.70)));
+    practice.endSession(member, sessionId, start.plusSeconds(600));
+
+    // Only part1's measures appear in coverage (2 evaluated, 1 unevaluated), and [p1m1..p1m2]
+    // forms a single contiguous problem range unaffected by part2's measures at playOrder 1..3.
+    mvc.perform(
+            get("/api/v1/practice-sessions/" + sessionId + "/practice-report")
+                .with(bearer(member.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.coveragePayload.evaluatedMeasureIds.length()").value(2))
+        .andExpect(jsonPath("$.coveragePayload.evaluatedMeasureIds[0]").value(p1m1.toString()))
+        .andExpect(jsonPath("$.coveragePayload.evaluatedMeasureIds[1]").value(p1m2.toString()))
+        .andExpect(jsonPath("$.coveragePayload.unevaluatedMeasureIds.length()").value(1))
+        .andExpect(jsonPath("$.coveragePayload.unevaluatedMeasureIds[0]").value(p1m3.toString()))
+        .andExpect(jsonPath("$.problemRanges.ranges.length()").value(1))
+        .andExpect(jsonPath("$.problemRanges.ranges[0].fromMeasureId").value(p1m1.toString()))
+        .andExpect(jsonPath("$.problemRanges.ranges[0].toMeasureId").value(p1m2.toString()));
+
+    // Direct generator defense-in-depth: even if feedback from another part is supplied, coverage
+    // and problemRanges ignore it and stay strictly scoped to the session's part.
+    PracticeSession stored = sessions.findById(sessionId).orElseThrow();
+    PracticeReport directReport =
+        reportGenerator.generate(
+            stored,
+            List.of(
+                new ComprehensiveFeedback(
+                    Ids.next(),
+                    p1m1,
+                    null,
+                    "PITCH",
+                    "{}",
+                    "{}",
+                    JudgmentStatus.OUT_OF_RANGE,
+                    0.8,
+                    "v1"),
+                new ComprehensiveFeedback(
+                    Ids.next(), p2m1, null, "PITCH", "{}", "{}", JudgmentStatus.WITHIN, 0.9, "v1"),
+                new ComprehensiveFeedback(
+                    Ids.next(),
+                    p1m2,
+                    null,
+                    "PITCH",
+                    "{}",
+                    "{}",
+                    JudgmentStatus.MISSED,
+                    0.7,
+                    "v1")));
+    Map<String, Object> directCoverage = jsonPayloads.read(directReport.getCoveragePayload());
+    Map<String, Object> directProblems = jsonPayloads.read(directReport.getProblemRanges());
+    assertThat(directCoverage.get("evaluatedMeasureIds"))
+        .isEqualTo(List.of(p1m1.toString(), p1m2.toString()));
+    assertThat(directCoverage.get("unevaluatedMeasureIds")).isEqualTo(List.of(p1m3.toString()));
+    assertThat(directProblems.get("ranges"))
+        .isEqualTo(
+            List.of(Map.of("fromMeasureId", p1m1.toString(), "toMeasureId", p1m2.toString())));
   }
 }

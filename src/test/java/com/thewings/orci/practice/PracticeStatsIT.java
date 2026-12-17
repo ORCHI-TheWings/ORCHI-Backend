@@ -161,4 +161,43 @@ class PracticeStatsIT extends IntegrationTestBase {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.errors[0].field").value("from"));
   }
+
+  @Test
+  void rejectsExcessiveRangeAndExtremeDatesWithBadRequest() throws Exception {
+    Account member = auth.newAccount("member-range");
+
+    // 366 inclusive days (leap year) is accepted.
+    mvc.perform(
+            get("/api/v1/users/" + member.userId() + "/practice-stats")
+                .param("from", "2024-01-01")
+                .param("to", "2024-12-31")
+                .with(bearer(member.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalSeconds").value(0));
+
+    // 367 inclusive days exceeds the 366-day cap -> 400 validation error.
+    mvc.perform(
+            get("/api/v1/users/" + member.userId() + "/practice-stats")
+                .param("from", "2024-01-01")
+                .param("to", "2025-01-01")
+                .with(bearer(member.accessToken())))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors[0].field").value("to"));
+
+    // Extreme future date (would overflow LocalDate.plusDays(1) or PostgreSQL timestamptz) -> 400.
+    mvc.perform(
+            get("/api/v1/users/" + member.userId() + "/practice-stats")
+                .param("from", "+999999999-12-31")
+                .param("to", "+999999999-12-31")
+                .with(bearer(member.accessToken())))
+        .andExpect(status().isBadRequest());
+
+    // Extreme past date (outside PostgreSQL timestamptz bounds) -> 400.
+    mvc.perform(
+            get("/api/v1/users/" + member.userId() + "/practice-stats")
+                .param("from", "-999999-01-01")
+                .param("to", "-999999-01-02")
+                .with(bearer(member.accessToken())))
+        .andExpect(status().isBadRequest());
+  }
 }

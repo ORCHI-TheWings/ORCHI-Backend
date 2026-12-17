@@ -5,7 +5,6 @@ import com.thewings.orci.notation.Measure;
 import com.thewings.orci.notation.MeasureRepository;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,25 +49,25 @@ public class PracticeReportGenerator {
 
   /**
    * Builds a new {@link PracticeReport} summarizing {@code session} and all {@code feedbacks}
-   * across its runs.
+   * across its runs. Coverage and problem ranges are computed strictly over measures belonging to
+   * the session's {@code (versionId, scorePartId)}.
    */
   public PracticeReport generate(PracticeSession session, List<ComprehensiveFeedback> feedbacks) {
     List<Measure> partMeasures =
         measures.findByVersionIdAndScorePartIdOrderByPlayOrderAscIdAsc(
             session.getVersionId(), session.getScorePartId());
 
-    Map<UUID, Measure> knownMeasures = new HashMap<>();
+    Set<UUID> partMeasureIds = new HashSet<>(partMeasures.size());
     for (Measure measure : partMeasures) {
-      knownMeasures.put(measure.getId(), measure);
+      partMeasureIds.add(measure.getId());
     }
 
     Set<UUID> evaluatedIds = new HashSet<>();
     Set<UUID> problemIds = new HashSet<>();
-    Set<UUID> extraMeasureIds = new HashSet<>();
     for (ComprehensiveFeedback feedback : feedbacks) {
       UUID measureId = feedback.getMeasureId();
-      if (!knownMeasures.containsKey(measureId)) {
-        extraMeasureIds.add(measureId);
+      if (!partMeasureIds.contains(measureId)) {
+        continue;
       }
       if (isEvaluated(feedback.getJudgmentStatus())) {
         evaluatedIds.add(measureId);
@@ -78,13 +77,7 @@ public class PracticeReportGenerator {
       }
     }
 
-    if (!extraMeasureIds.isEmpty()) {
-      for (Measure extra : measures.findAllById(extraMeasureIds)) {
-        knownMeasures.put(extra.getId(), extra);
-      }
-    }
-
-    List<Measure> orderedScope = buildOrderedScope(partMeasures, knownMeasures, evaluatedIds);
+    List<Measure> orderedScope = buildOrderedScope(partMeasures, evaluatedIds);
     Map<String, Object> coverage = buildCoveragePayload(orderedScope, evaluatedIds);
     Map<String, Object> summary = buildSummaryPayload(feedbacks);
     Map<String, Object> problemRanges = buildProblemRanges(orderedScope, problemIds);
@@ -96,21 +89,13 @@ public class PracticeReportGenerator {
         jsonPayloads.write(problemRanges));
   }
 
-  private List<Measure> buildOrderedScope(
-      List<Measure> partMeasures, Map<UUID, Measure> knownMeasures, Set<UUID> evaluatedIds) {
-    Map<UUID, Measure> scopeById = new HashMap<>();
+  private List<Measure> buildOrderedScope(List<Measure> partMeasures, Set<UUID> evaluatedIds) {
+    List<Measure> ordered = new ArrayList<>(partMeasures.size());
     for (Measure measure : partMeasures) {
       if (!measure.isExcluded() || evaluatedIds.contains(measure.getId())) {
-        scopeById.put(measure.getId(), measure);
+        ordered.add(measure);
       }
     }
-    for (UUID measureId : evaluatedIds) {
-      Measure measure = knownMeasures.get(measureId);
-      if (measure != null) {
-        scopeById.putIfAbsent(measureId, measure);
-      }
-    }
-    List<Measure> ordered = new ArrayList<>(scopeById.values());
     ordered.sort(PLAY_ORDER);
     return ordered;
   }

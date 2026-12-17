@@ -113,7 +113,8 @@ public class PracticeRunService {
     Instant runEndedAt = request.endedAt().toInstant();
     clockPolicy.validateRun(session.getStartedAt(), runStartedAt, runEndedAt);
 
-    validateFeedbackReferences(session.getVersionId(), request.comprehensiveFeedbacks());
+    validateFeedbackReferences(
+        session.getVersionId(), session.getScorePartId(), request.comprehensiveFeedbacks());
 
     PracticeRun run =
         new PracticeRun(
@@ -181,7 +182,7 @@ public class PracticeRunService {
   }
 
   private void validateFeedbackReferences(
-      UUID versionId, List<ComprehensiveFeedbackCreateRequest> items) {
+      UUID versionId, UUID scorePartId, List<ComprehensiveFeedbackCreateRequest> items) {
     if (items.isEmpty()) {
       return;
     }
@@ -208,7 +209,9 @@ public class PracticeRunService {
 
     for (ComprehensiveFeedbackCreateRequest item : items) {
       Measure measure = measuresById.get(item.measureId());
-      if (measure == null || !measure.getVersionId().equals(versionId)) {
+      if (measure == null
+          || !measure.getVersionId().equals(versionId)
+          || !measure.getScorePartId().equals(scorePartId)) {
         throw new DomainException(ApiErrorCode.INVALID_REFERENCE);
       }
       if (item.elementId() != null) {

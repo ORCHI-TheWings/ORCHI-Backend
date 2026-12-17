@@ -333,4 +333,62 @@ class RunCreateIT extends IntegrationTestBase {
     assertThat(runs.findBySessionIdOrderByRunNumberAscIdAsc(sessionId)).hasSize(1);
     assertThat(feedbacks.findBySessionId(sessionId)).hasSize(2);
   }
+
+  @Test
+  void rejectsFeedbackReferencingMeasureOfAnotherPartInSameVersion() throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    Account member = auth.newAccount("member");
+
+    UUID root = org.createOrchestra(conductor, "Orchestra");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreMultiPart");
+    UUID part1 = scores.createScorePart(leader, score, "1st");
+    UUID part2 = scores.createScorePart(leader, score, "2nd");
+    UUID versionId = versions.createFirstDraft(leader, score);
+    Result rec =
+        recognition.complete(
+            versionId,
+            Spec.of(
+                MeasureSpec.of(
+                    part1,
+                    "p1-m1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "p1-e1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    part2,
+                    "p2-m1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "p2-e1", 0.0, 1.0, Map.of("pitch", "G4"), RecognitionStatus.RECOGNIZED))));
+    final UUID otherPartMeasure = rec.measures().get(1).getId();
+    versions.publish(leader, versionId);
+
+    Instant sessionStart = NOW.minusSeconds(1800);
+    UUID sessionId = practice.createSession(member, versionId, part1, sessionStart);
+
+    Map<String, Object> otherPartFeedback =
+        PracticeFixtures.feedback(otherPartMeasure, null, "PITCH", "OUT_OF_RANGE", 0.85);
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        PracticeFixtures.runBody(
+                            1,
+                            sessionStart.plusSeconds(60).toString(),
+                            sessionStart.plusSeconds(300).toString(),
+                            List.of(otherPartFeedback)))))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("INVALID_REFERENCE"))
+        .andExpect(jsonPath("$.type").value("https://orci.app/problems/invalid-reference"));
+
+    assertThat(runs.findBySessionIdOrderByRunNumberAscIdAsc(sessionId)).isEmpty();
+  }
 }

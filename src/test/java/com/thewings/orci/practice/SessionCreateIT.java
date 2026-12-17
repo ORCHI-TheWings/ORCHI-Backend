@@ -358,4 +358,87 @@ class SessionCreateIT extends IntegrationTestBase {
     assertThat(sessions.findByUserId(member.userId(), PageRequest.of(0, 20)).getTotalElements())
         .isEqualTo(1L);
   }
+
+  @Test
+  void replayDifferingOnlyInLargeIntegerBeyondDoublePrecisionConflicts() throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    Account member = auth.newAccount("member");
+
+    UUID root = org.createOrchestra(conductor, "Orchestra");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreBigInt");
+    UUID spa = scores.createScorePart(leader, score, "1st");
+    UUID va = versions.createFirstDraft(leader, score);
+    recognition.complete(
+        va,
+        Spec.of(
+            MeasureSpec.of(
+                spa,
+                "m-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    versions.publish(leader, va);
+
+    UUID sessionId = Ids.next();
+    String startedAt = NOW.minusSeconds(600).toString();
+    // 9223372036854775808 and 9223372036854775809 exceed Long.MAX_VALUE (parsed as BigInteger by
+    // Jackson) and collapse to the same IEEE-754 doubleValue().
+    String bodyA =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {"fromMeasure": 1, "toMeasure": 1},
+          "bpm": 96,
+          "judgmentSnapshot": {"largeInteger": 9223372036854775808},
+          "accompanimentSnapshot": {"mutedPartIds": []},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(sessionId, va, spa, startedAt);
+    final String bodyB =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {"fromMeasure": 1, "toMeasure": 1},
+          "bpm": 96,
+          "judgmentSnapshot": {"largeInteger": 9223372036854775809},
+          "accompanimentSnapshot": {"mutedPartIds": []},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(sessionId, va, spa, startedAt);
+
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyA))
+        .andExpect(status().isCreated());
+
+    // Exact replay returns 200 OK.
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyA))
+        .andExpect(status().isOk());
+
+    // Differing only in the >2^53 BigInteger returns 409 SESSION_ID_CONFLICT.
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyB))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SESSION_ID_CONFLICT"));
+  }
 }

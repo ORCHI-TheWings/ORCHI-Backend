@@ -1,6 +1,7 @@
 package com.thewings.orci.practice;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -98,6 +99,8 @@ public class RequestFingerprints {
     BigDecimal decimal;
     if (number instanceof BigDecimal bd) {
       decimal = bd;
+    } else if (number instanceof BigInteger bi) {
+      decimal = new BigDecimal(bi);
     } else if (number instanceof Byte
         || number instanceof Short
         || number instanceof Integer

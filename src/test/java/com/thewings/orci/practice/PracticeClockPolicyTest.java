@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.thewings.orci.common.error.ApiErrorCode;
 import com.thewings.orci.common.error.DomainException;
 import com.thewings.orci.common.id.Ids;
+import java.math.BigInteger;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -168,5 +169,43 @@ class PracticeClockPolicyTest {
         .isEqualTo(fingerprints.forSession(userId, reordered));
     assertThat(fingerprints.forSession(userId, first))
         .isNotEqualTo(fingerprints.forSession(userId, differentBpm));
+  }
+
+  @Test
+  void requestFingerprintsDistinguishLargeBigIntegersBeyondDoublePrecision() {
+    UUID userId = Ids.next();
+    UUID sessionId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID scorePartId = Ids.next();
+
+    // Both exceed 2^53 (and Long.MAX_VALUE) where doubleValue() loses low-bit precision.
+    BigInteger bigA = new BigInteger("9223372036854775808");
+    BigInteger bigB = new BigInteger("9223372036854775809");
+    assertThat(bigA.doubleValue()).isEqualTo(bigB.doubleValue());
+
+    PracticeSessionCreateRequest reqA =
+        new PracticeSessionCreateRequest(
+            sessionId,
+            versionId,
+            scorePartId,
+            Map.of("fromMeasure", 1, "toMeasure", 8),
+            96.0,
+            Map.of("largeToken", bigA),
+            Map.of("muted", List.of()),
+            OffsetDateTime.parse("2026-12-14T10:00:00Z"));
+    PracticeSessionCreateRequest reqB =
+        new PracticeSessionCreateRequest(
+            sessionId,
+            versionId,
+            scorePartId,
+            Map.of("fromMeasure", 1, "toMeasure", 8),
+            96.0,
+            Map.of("largeToken", bigB),
+            Map.of("muted", List.of()),
+            OffsetDateTime.parse("2026-12-14T10:00:00Z"));
+
+    RequestFingerprints fingerprints = new RequestFingerprints(new ObjectMapper());
+    assertThat(fingerprints.forSession(userId, reqA))
+        .isNotEqualTo(fingerprints.forSession(userId, reqB));
   }
 }
