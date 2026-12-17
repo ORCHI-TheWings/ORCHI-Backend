@@ -228,4 +228,58 @@ class PracticeClockPolicyTest {
         .extracting(ex -> ((DomainException) ex).problem())
         .isEqualTo(ApiErrorCode.TIMESTAMP_ORDER);
   }
+
+  @Test
+  void requestFingerprintsDistinguishExplicitNullEntryFromOmittedKey() {
+    UUID userId = Ids.next();
+    UUID sessionId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID scorePartId = Ids.next();
+
+    Map<String, Object> withNull = new LinkedHashMap<>();
+    withNull.put("a", null);
+    Map<String, Object> empty = Map.of();
+
+    PracticeSessionCreateRequest reqWithNull =
+        new PracticeSessionCreateRequest(
+            sessionId,
+            versionId,
+            scorePartId,
+            withNull,
+            96.0,
+            Map.of("k", 1),
+            Map.of(),
+            OffsetDateTime.parse("2026-12-14T10:00:00Z"));
+    PracticeSessionCreateRequest reqEmpty =
+        new PracticeSessionCreateRequest(
+            sessionId,
+            versionId,
+            scorePartId,
+            empty,
+            96.0,
+            Map.of("k", 1),
+            Map.of(),
+            OffsetDateTime.parse("2026-12-14T10:00:00Z"));
+
+    RequestFingerprints fingerprints = new RequestFingerprints(new ObjectMapper());
+    assertThat(fingerprints.forSession(userId, reqWithNull))
+        .isNotEqualTo(fingerprints.forSession(userId, reqEmpty));
+
+    PracticeRunCreateRequest runWithNull =
+        new PracticeRunCreateRequest(
+            1,
+            withNull,
+            OffsetDateTime.parse("2026-12-14T10:01:00Z"),
+            OffsetDateTime.parse("2026-12-14T10:05:00Z"),
+            List.of());
+    PracticeRunCreateRequest runEmpty =
+        new PracticeRunCreateRequest(
+            1,
+            empty,
+            OffsetDateTime.parse("2026-12-14T10:01:00Z"),
+            OffsetDateTime.parse("2026-12-14T10:05:00Z"),
+            List.of());
+    assertThat(fingerprints.forRun(sessionId, runWithNull))
+        .isNotEqualTo(fingerprints.forRun(sessionId, runEmpty));
+  }
 }

@@ -37,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -46,6 +47,7 @@ class SessionEndIT extends IntegrationTestBase {
 
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper objectMapper;
+  @Autowired JdbcTemplate jdbc;
   @Autowired PracticeReportRepository reports;
   @Autowired MeasureRepository measures;
   @Autowired MusicElementRepository elements;
@@ -235,6 +237,10 @@ class SessionEndIT extends IntegrationTestBase {
             .getContentAsString(StandardCharsets.UTF_8);
     assertThat(objectMapper.readTree(s1SecondResponse)).isEqualTo(s1FirstJson);
     assertThat(reports.findBySessionId(s1)).isPresent();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM practice_report WHERE session_id = ?", Long.class, s1))
+        .isEqualTo(1L);
 
     // 3. End S2 (0 runs) at start+10m -> 200, creditedSeconds: 600, report: null.
     mvc.perform(

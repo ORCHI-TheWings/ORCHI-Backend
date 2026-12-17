@@ -505,4 +505,76 @@ class SessionCreateIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.session.endedAt").value("2026-11-05T08:30:00.123456Z"))
         .andExpect(jsonPath("$.session.creditedSeconds").value(0));
   }
+
+  @Test
+  void replayDifferingOnlyInExplicitNullMapEntryVersusOmittedKeyConflicts() throws Exception {
+    Account conductor = auth.newAccount("conductor-null");
+    Account leader = auth.newAccount("leader-null");
+    Account member = auth.newAccount("member-null");
+
+    UUID root = org.createOrchestra(conductor, "OrchestraNull");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreNull");
+    UUID spa = scores.createScorePart(leader, score, "1st");
+    UUID va = versions.createFirstDraft(leader, score);
+    recognition.complete(
+        va,
+        Spec.of(
+            MeasureSpec.of(
+                spa,
+                "m-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    versions.publish(leader, va);
+
+    UUID sessionId = Ids.next();
+    String startedAt = NOW.minusSeconds(600).toString();
+    String bodyWithNull =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {"a": null},
+          "bpm": 96,
+          "judgmentSnapshot": {},
+          "accompanimentSnapshot": {},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(sessionId, va, spa, startedAt);
+    final String bodyEmpty =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {},
+          "bpm": 96,
+          "judgmentSnapshot": {},
+          "accompanimentSnapshot": {},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(sessionId, va, spa, startedAt);
+
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyWithNull))
+        .andExpect(status().isCreated());
+
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(bodyEmpty))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("SESSION_ID_CONFLICT"));
+  }
 }
