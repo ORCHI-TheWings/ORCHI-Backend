@@ -1,5 +1,6 @@
 package com.thewings.orci.jobs.transport;
 
+import com.thewings.orci.common.storage.StorageException;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
@@ -7,13 +8,16 @@ import com.thewings.orci.jobs.JobView;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -26,10 +30,29 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@code JobRequest} messages outside any database transaction, and stamps {@code published_at} in
  * a short per-row transaction (Contracts C8).
  *
- * <p>Permanent input-construction failures ({@link JobInputException}) transition the job to {@code
- * FAILED} with the specification section 5.3 error code and mark the outbox row handled so invalid
- * rows never starve subsequent valid jobs. Transient transport or storage failures leave the row
- * unpublished and stop the current batch immediately.
+ * <p><strong>Single-instance assumption:</strong> This relay assumes a single active backend
+ * instance (matching the single-container MVP deployment). Row locks from {@code FOR UPDATE SKIP
+ * LOCKED} are released before external SQS I/O so database connections and locks are never held
+ * across network calls. Running multiple backend instances concurrently may double-publish the same
+ * outbox row; Standard SQS duplicate deliveries remain safe because {@link
+ * JobService#onEvent(com.thewings.orci.jobs.JobEvent)} deduplicates state transitions by {@code
+ * (status, attempt)}. Per-row preparation backoff state is also kept in memory on the single
+ * instance.
+ *
+ * <p>Failure handling distinguishes three classes:
+ *
+ * <ul>
+ *   <li>Permanent input-construction errors ({@link JobInputException}): transition the job to
+ *       {@code FAILED} with the specification section 5.3 error code, mark the outbox row handled,
+ *       and continue the batch.
+ *   <li>Per-row transient preparation errors (such as {@link StorageException} when heading source
+ *       objects): skip that row with capped exponential in-memory backoff, exclude backing-off rows
+ *       from subsequent SQL claims so they cannot starve healthy jobs, and after {@code
+ *       maxPrepareFailures} consecutive failures end the job {@code FAILED} ({@code storage_error}
+ *       for storage errors, {@code invalid_request} otherwise) and mark the outbox row handled.
+ *   <li>Queue send failures ({@link QueueException} or SQS client errors): leave the row
+ *       unpublished and stop the current batch immediately.
+ * </ul>
  */
 public class OutboxRelay {
 
@@ -38,16 +61,34 @@ public class OutboxRelay {
   /** Maximum number of outbox rows claimed per {@link #relayOnce()} invocation. */
   public static final int BATCH_SIZE = 50;
 
+  /** Default consecutive preparation failures before failing a job permanently. */
+  public static final int DEFAULT_MAX_PREPARE_FAILURES = 5;
+
+  /** Default initial backoff after the first transient preparation failure. */
+  public static final Duration DEFAULT_BACKOFF_INITIAL = Duration.ofSeconds(2);
+
+  /** Default upper cap for exponential per-row preparation backoff. */
+  public static final Duration DEFAULT_BACKOFF_MAX = Duration.ofMinutes(1);
+
+  /** Spec §5.3 error code recorded when storage preparation errors exhaust the failure limit. */
+  public static final String STORAGE_ERROR_CODE = "storage_error";
+
+  private static final int MAX_EXPONENT_SHIFT = 30;
+
   private final NamedParameterJdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final JobRequestFactory requestFactory;
   private final JobQueue jobQueue;
   private final JobService jobService;
   private final Clock clock;
+  private final int maxPrepareFailures;
+  private final Duration initialBackoff;
+  private final Duration maxBackoff;
+  private final ConcurrentHashMap<UUID, BackoffState> prepareBackoffs = new ConcurrentHashMap<>();
 
   /**
-   * Creates a relay wired with JDBC, transaction management, request factory, queue port and job
-   * service.
+   * Creates a relay using default preparation failure limit ({@value
+   * #DEFAULT_MAX_PREPARE_FAILURES}) and backoff bounds ({@code 2s..1m}).
    */
   public OutboxRelay(
       NamedParameterJdbcTemplate jdbc,
@@ -56,6 +97,31 @@ public class OutboxRelay {
       JobQueue jobQueue,
       JobService jobService,
       Clock clock) {
+    this(
+        jdbc,
+        transactionManager,
+        requestFactory,
+        jobQueue,
+        jobService,
+        clock,
+        DEFAULT_MAX_PREPARE_FAILURES,
+        DEFAULT_BACKOFF_INITIAL,
+        DEFAULT_BACKOFF_MAX);
+  }
+
+  /**
+   * Creates a relay with explicit per-row preparation retry limit and exponential backoff bounds.
+   */
+  public OutboxRelay(
+      NamedParameterJdbcTemplate jdbc,
+      PlatformTransactionManager transactionManager,
+      JobRequestFactory requestFactory,
+      JobQueue jobQueue,
+      JobService jobService,
+      Clock clock,
+      int maxPrepareFailures,
+      Duration initialBackoff,
+      Duration maxBackoff) {
     this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
     this.tx =
         new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
@@ -63,25 +129,31 @@ public class OutboxRelay {
     this.jobQueue = Objects.requireNonNull(jobQueue, "jobQueue");
     this.jobService = Objects.requireNonNull(jobService, "jobService");
     this.clock = Objects.requireNonNull(clock, "clock");
+    if (maxPrepareFailures < 1) {
+      throw new IllegalArgumentException("maxPrepareFailures must be >= 1");
+    }
+    this.maxPrepareFailures = maxPrepareFailures;
+    this.initialBackoff = Objects.requireNonNull(initialBackoff, "initialBackoff");
+    this.maxBackoff = Objects.requireNonNull(maxBackoff, "maxBackoff");
+    if (initialBackoff.isZero() || initialBackoff.isNegative()) {
+      throw new IllegalArgumentException("initialBackoff must be positive");
+    }
+    if (maxBackoff.compareTo(initialBackoff) < 0) {
+      throw new IllegalArgumentException("maxBackoff must be >= initialBackoff");
+    }
   }
 
   /**
-   * Claims up to {@value #BATCH_SIZE} unpublished outbox rows in a short transaction, then relays
-   * each row without holding database locks across external I/O.
-   *
-   * <ul>
-   *   <li>Stale rows (already published, missing job, job no longer {@code QUEUED}, or {@code
-   *       row.attempt != job.attempt + 1}) are marked published without sending.
-   *   <li>Permanent input-construction errors ({@link JobInputException}) fail the job via {@link
-   *       JobService#fail(UUID, String)}, mark the outbox row handled, and continue the batch.
-   *   <li>Transient send or storage errors leave the row unpublished and stop the batch
-   *       immediately.
-   * </ul>
+   * Claims up to {@value #BATCH_SIZE} ready unpublished outbox rows (excluding rows currently in
+   * preparation backoff) in a short transaction, then relays each row without holding database
+   * locks across external I/O.
    *
    * @return number of messages actually sent to the queue
    */
   public int relayOnce() {
-    List<OutboxRow> batch = tx.execute(status -> claimUnpublishedBatch());
+    Instant now = clock.instant();
+    List<UUID> backingOffIds = backingOffOutboxIds(now);
+    List<OutboxRow> batch = tx.execute(status -> claimUnpublishedBatch(backingOffIds));
     if (batch == null || batch.isEmpty()) {
       return 0;
     }
@@ -91,7 +163,7 @@ public class OutboxRelay {
       RowOutcome outcome = processRow(row);
       if (outcome == RowOutcome.SENT) {
         published++;
-      } else if (outcome == RowOutcome.TRANSIENT_FAILURE) {
+      } else if (outcome == RowOutcome.SEND_FAILURE) {
         break;
       }
     }
@@ -101,6 +173,7 @@ public class OutboxRelay {
   private RowOutcome processRow(OutboxRow row) {
     Optional<JobView> currentJob = tx.execute(status -> checkCurrentOrMarkStale(row));
     if (currentJob == null || currentJob.isEmpty()) {
+      prepareBackoffs.remove(row.outboxId());
       return RowOutcome.SKIPPED;
     }
 
@@ -118,15 +191,10 @@ public class OutboxRelay {
           exception.errorCode(),
           exception.getMessage());
       failJobAndMarkPublished(row.outboxId(), row.jobId(), exception.errorCode());
+      prepareBackoffs.remove(row.outboxId());
       return RowOutcome.FAILED_PERMANENT;
     } catch (RuntimeException exception) {
-      LOG.warn(
-          "Transient error preparing outbox row {} for job {} attempt {}; stopping batch",
-          row.outboxId(),
-          row.jobId(),
-          row.attempt(),
-          exception);
-      return RowOutcome.TRANSIENT_FAILURE;
+      return handlePrepareFailure(row, exception);
     }
 
     try {
@@ -139,11 +207,77 @@ public class OutboxRelay {
           row.attempt(),
           targetQueue,
           exception);
-      return RowOutcome.TRANSIENT_FAILURE;
+      return RowOutcome.SEND_FAILURE;
     }
 
     tx.executeWithoutResult(status -> markPublished(row.outboxId()));
+    prepareBackoffs.remove(row.outboxId());
     return RowOutcome.SENT;
+  }
+
+  private RowOutcome handlePrepareFailure(OutboxRow row, RuntimeException exception) {
+    BackoffState previous = prepareBackoffs.get(row.outboxId());
+    int failures = (previous == null ? 0 : previous.failures()) + 1;
+
+    if (failures >= maxPrepareFailures) {
+      String errorCode = resolvePrepareExhaustedErrorCode(exception);
+      LOG.error(
+          "Exhausted {}/{} preparation failures for outbox row {} (job {}); failing job with {}",
+          failures,
+          maxPrepareFailures,
+          row.outboxId(),
+          row.jobId(),
+          errorCode,
+          exception);
+      failJobAndMarkPublished(row.outboxId(), row.jobId(), errorCode);
+      prepareBackoffs.remove(row.outboxId());
+      return RowOutcome.FAILED_PERMANENT;
+    }
+
+    Duration delay = computeBackoff(failures);
+    Instant nextAttemptAt = clock.instant().plus(delay);
+    prepareBackoffs.put(row.outboxId(), new BackoffState(failures, nextAttemptAt));
+    LOG.warn(
+        "Transient error preparing outbox row {} for job {} attempt {} ({}/{} failures);"
+            + " skipping row and backing off for {}",
+        row.outboxId(),
+        row.jobId(),
+        row.attempt(),
+        failures,
+        maxPrepareFailures,
+        delay,
+        exception);
+    return RowOutcome.PREPARE_BACKOFF;
+  }
+
+  private List<UUID> backingOffOutboxIds(Instant now) {
+    return prepareBackoffs.entrySet().stream()
+        .filter(entry -> entry.getValue().nextAttemptAt().isAfter(now))
+        .map(Map.Entry::getKey)
+        .toList();
+  }
+
+  private Duration computeBackoff(int failures) {
+    int shift = Math.min(Math.max(0, failures - 1), MAX_EXPONENT_SHIFT);
+    long multiplier = 1L << shift;
+    long initialMillis = Math.max(1L, initialBackoff.toMillis());
+    long maxMillis = Math.max(initialMillis, maxBackoff.toMillis());
+    long delayMillis =
+        initialMillis > maxMillis / multiplier
+            ? maxMillis
+            : Math.min(maxMillis, initialMillis * multiplier);
+    return Duration.ofMillis(delayMillis);
+  }
+
+  private static String resolvePrepareExhaustedErrorCode(Throwable throwable) {
+    Throwable current = throwable;
+    while (current != null) {
+      if (current instanceof StorageException) {
+        return STORAGE_ERROR_CODE;
+      }
+      current = current.getCause();
+    }
+    return JobInputException.INVALID_REQUEST;
   }
 
   /**
@@ -184,15 +318,20 @@ public class OutboxRelay {
         });
   }
 
-  private List<OutboxRow> claimUnpublishedBatch() {
+  private List<OutboxRow> claimUnpublishedBatch(List<UUID> backingOffIds) {
     MapSqlParameterSource params = new MapSqlParameterSource("limit", BATCH_SIZE);
+    StringBuilder sql =
+        new StringBuilder(
+            "SELECT outbox_id, job_id, attempt, delay_seconds"
+                + " FROM job_outbox"
+                + " WHERE published_at IS NULL");
+    if (!backingOffIds.isEmpty()) {
+      sql.append(" AND outbox_id NOT IN (:backingOffIds)");
+      params.addValue("backingOffIds", backingOffIds);
+    }
+    sql.append(" ORDER BY created_at ASC, outbox_id ASC LIMIT :limit FOR UPDATE SKIP LOCKED");
     return jdbc.query(
-        "SELECT outbox_id, job_id, attempt, delay_seconds"
-            + " FROM job_outbox"
-            + " WHERE published_at IS NULL"
-            + " ORDER BY created_at ASC, outbox_id ASC"
-            + " LIMIT :limit"
-            + " FOR UPDATE SKIP LOCKED",
+        sql.toString(),
         params,
         (rs, rowNum) ->
             new OutboxRow(
@@ -260,10 +399,13 @@ public class OutboxRelay {
 
   private record OutboxRow(UUID outboxId, UUID jobId, int attempt, int delaySeconds) {}
 
+  private record BackoffState(int failures, Instant nextAttemptAt) {}
+
   private enum RowOutcome {
     SENT,
     SKIPPED,
     FAILED_PERMANENT,
-    TRANSIENT_FAILURE
+    PREPARE_BACKOFF,
+    SEND_FAILURE
   }
 }

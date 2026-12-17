@@ -126,6 +126,9 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `ORCI_AI_QUEUE_RECOGNITION` | `orci.ai.queues.recognition` | `orci-recognition-requests` | 인식 요청 큐 이름 |
 | `ORCI_AI_QUEUE_EVENTS` | `orci.ai.queues.events` | `orci-job-events` | 워커 이벤트 큐 이름 |
 | `ORCI_AI_RELAY_INTERVAL` | `orci.ai.relay-interval` | `1s` | outbox 릴레이 주기 |
+| `ORCI_AI_RELAY_MAX_PREPARE_FAILURES` | `orci.ai.relay-max-prepare-failures` | `5` | 행 단위 입력 준비 일시 오류(예: 저장소 접근 오류)가 연속으로 이 횟수에 닿으면 작업을 `FAILED`(`storage_error`, 그 밖의 준비 오류는 `invalid_request`)로 끝내고 outbox 행을 처리됨으로 표시 |
+| `ORCI_AI_RELAY_BACKOFF_INITIAL` | `orci.ai.relay-backoff-initial` | `2s` | 입력 준비 일시 오류 뒤 행별 지수 백오프 초기 대기 시간 |
+| `ORCI_AI_RELAY_BACKOFF_MAX` | `orci.ai.relay-backoff-max` | `1m` | 입력 준비 일시 오류 뒤 행별 지수 백오프 최대 대기 시간 |
 | `ORCI_AI_WATCHDOG_INTERVAL` | `orci.ai.watchdog-interval` | `1m` | 작업 감시 스케줄러(`sweep`) 주기 |
 | `ORCI_AI_EVENT_WAIT` | `orci.ai.event-wait` | `20s` | 이벤트 큐 긴 폴링 대기 시간 (SQS 최대 `20s`) |
 | `ORCI_AI_NOTATION_MAX_BYTES` | `orci.ai.notation-max-bytes` | `10MB` | `notation.json` 읽기 상한 |
@@ -135,6 +138,8 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 ## AI 연동
 
 인식 작업(`RECOGNITION`)은 outbox 릴레이(`jobs.transport.OutboxRelay`), 이벤트 소비자(`jobs.transport.JobEventConsumer`), 감시 스케줄러(`JobService.sweep`)를 통해 SQS API 큐(`infra.sqs.SqsJobQueue`, AWS SDK v2 `SqsClient`)로 AI 서버와 연동합니다. 기본값은 `orci.ai.enabled=false`이며, 꺼져 있으면 큐 브로커 없이도 앱이 정상 기동하고 제출된 작업은 `job_outbox`에 쌓이기만 합니다.
+
+`OutboxRelay`는 **단일 백엔드 인스턴스** 실행을 전제로 합니다(MVP 배포는 단일 `app` 컨테이너). DB 잠금을 SQS 전송 구간까지 잡지 않도록 `FOR UPDATE SKIP LOCKED` 조회 트랜잭션을 닫은 뒤 전송하고 행마다 짧은 트랜잭션으로 `published_at`을 기록하며, 입력 준비 실패 백오프도 인스턴스 메모리에 둡니다. 여러 인스턴스를 동시에 띄우면 같은 outbox 행이 중복 발행될 수 있으나 Standard SQS 중복 전달과 마찬가지로 `JobService.onEvent`의 `(status, attempt)` 판정이 멱등하게 처리합니다.
 
 ### 로컬 실행 (`compose.ai-local.yaml`)
 

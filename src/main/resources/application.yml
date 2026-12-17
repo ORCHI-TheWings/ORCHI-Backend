@@ -53,6 +53,9 @@ orci:
       recognition: ${ORCI_AI_QUEUE_RECOGNITION:orci-recognition-requests}
       events: ${ORCI_AI_QUEUE_EVENTS:orci-job-events}
     relay-interval: ${ORCI_AI_RELAY_INTERVAL:1s}
+    relay-max-prepare-failures: ${ORCI_AI_RELAY_MAX_PREPARE_FAILURES:5}
+    relay-backoff-initial: ${ORCI_AI_RELAY_BACKOFF_INITIAL:2s}
+    relay-backoff-max: ${ORCI_AI_RELAY_BACKOFF_MAX:1m}
     watchdog-interval: ${ORCI_AI_WATCHDOG_INTERVAL:1m}
     event-wait: ${ORCI_AI_EVENT_WAIT:20s}
 

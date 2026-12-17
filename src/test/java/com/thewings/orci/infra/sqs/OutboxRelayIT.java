@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.thewings.orci.common.id.Ids;
 import com.thewings.orci.common.storage.ObjectStore;
+import com.thewings.orci.common.storage.StorageException;
 import com.thewings.orci.infra.s3.StorageProperties;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobStatus;
@@ -39,11 +40,16 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -463,6 +469,142 @@ class OutboxRelayIT extends IntegrationTestBase {
     for (QueueMessage message : all) {
       jobQueue.delete(QueueRole.RECOGNITION, message.receiptHandle());
     }
+  }
+
+  /**
+   * A per-row preparation {@link StorageException} skips that row with exponential in-memory
+   * backoff, never blocks valid jobs in the same or subsequent ticks, and after the configured
+   * threshold fails the job with {@code storage_error} and marks the outbox row handled.
+   */
+  @Test
+  void preparationStorageExceptionSkipsRowBacksOffAndFailsAfterThreshold() throws Exception {
+    Account leader = auth.newAccount("prep-backoff-leader");
+    UUID groupId = org.createOrchestra(leader, "PrepBackoff-" + Ids.next());
+
+    UUID badVersion = createDraft(leader, scores.createScore(leader, groupId, "BadStorage"));
+    UUID goodVersion1 = createDraft(leader, scores.createScore(leader, groupId, "Good1"));
+    final UUID goodVersion2 = createDraft(leader, scores.createScore(leader, groupId, "Good2"));
+    registerPng(leader, badVersion, 1000);
+    registerPng(leader, goodVersion1, 1000);
+
+    ProcessingJob badJob = jobService.latest(JobType.RECOGNITION, badVersion).orElseThrow();
+    ProcessingJob goodJob1 = jobService.latest(JobType.RECOGNITION, goodVersion1).orElseThrow();
+
+    // Ensure badJob is ordered BEFORE goodJob1 in job_outbox.
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ? WHERE job_id = ?",
+        Timestamp.from(NOW.plusSeconds(1)),
+        badJob.getId());
+    jdbc.update(
+        "UPDATE job_outbox SET created_at = ? WHERE job_id = ?",
+        Timestamp.from(NOW.plusSeconds(2)),
+        goodJob1.getId());
+
+    JobInputSource realRecognitionSource =
+        inputSources.stream()
+            .filter(source -> source.type() == JobType.RECOGNITION)
+            .findFirst()
+            .orElseThrow();
+    AtomicInteger badPrepAttempts = new AtomicInteger();
+    JobInputSource flakySource =
+        new JobInputSource() {
+          @Override
+          public JobType type() {
+            return JobType.RECOGNITION;
+          }
+
+          @Override
+          public Map<String, Object> input(UUID versionId) {
+            if (badVersion.equals(versionId)) {
+              badPrepAttempts.incrementAndGet();
+              throw new StorageException("403 Access Denied", null);
+            }
+            return realRecognitionSource.input(versionId);
+          }
+        };
+
+    AtomicReference<Instant> fakeNow = new AtomicReference<>(NOW);
+    Clock mutableClock =
+        new Clock() {
+          @Override
+          public ZoneId getZone() {
+            return ZoneOffset.UTC;
+          }
+
+          @Override
+          public Clock withZone(ZoneId zone) {
+            return this;
+          }
+
+          @Override
+          public Instant instant() {
+            return fakeNow.get();
+          }
+        };
+
+    JobRequestFactory factory =
+        new JobRequestFactory(List.of(flakySource), objectMapper, AiRoute.DIRECT, "orci");
+    OutboxRelay relay =
+        new OutboxRelay(
+            namedJdbc,
+            transactionManager,
+            factory,
+            jobQueue,
+            jobService,
+            mutableClock,
+            3,
+            Duration.ofSeconds(2),
+            Duration.ofSeconds(10));
+
+    // Tick 1 (t=0): badJob fails prep (1/3, backoff 2s) and does NOT block goodJob1 in same tick.
+    assertThat(relay.relayOnce()).isEqualTo(1);
+    assertThat(badPrepAttempts.get()).isEqualTo(1);
+    assertThat(jobService.get(badJob.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(outboxRows(badJob.getId()).get(0).get("published_at")).isNull();
+    assertThat(outboxRows(goodJob1.getId()).get(0).get("published_at")).isNotNull();
+
+    List<QueueMessage> tick1Messages = jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO);
+    assertThat(tick1Messages).hasSize(1);
+    assertThat(objectMapper.readTree(tick1Messages.get(0).body()).get("jobId").asString())
+        .isEqualTo(goodJob1.getId().toString());
+    jobQueue.delete(QueueRole.RECOGNITION, tick1Messages.get(0).receiptHandle());
+
+    // Tick 2 (t=+1s, inside 2s backoff): badJob excluded from SQL claim; goodJob2 still publishes.
+    registerPng(leader, goodVersion2, 1000);
+    final ProcessingJob goodJob2 =
+        jobService.latest(JobType.RECOGNITION, goodVersion2).orElseThrow();
+    fakeNow.set(NOW.plusSeconds(1));
+
+    assertThat(relay.relayOnce()).isEqualTo(1);
+    assertThat(badPrepAttempts.get()).isEqualTo(1);
+    assertThat(outboxRows(goodJob2.getId()).get(0).get("published_at")).isNotNull();
+    List<QueueMessage> tick2Messages = jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO);
+    assertThat(tick2Messages).hasSize(1);
+    assertThat(objectMapper.readTree(tick2Messages.get(0).body()).get("jobId").asString())
+        .isEqualTo(goodJob2.getId().toString());
+    jobQueue.delete(QueueRole.RECOGNITION, tick2Messages.get(0).receiptHandle());
+
+    // Tick 3 (t=+2s, 2s backoff elapsed): badJob retried -> failure 2/3, exponential backoff 4s.
+    fakeNow.set(NOW.plusSeconds(2));
+    assertThat(relay.relayOnce()).isZero();
+    assertThat(badPrepAttempts.get()).isEqualTo(2);
+    assertThat(jobService.get(badJob.getId()).getStatus()).isEqualTo(JobStatus.QUEUED);
+
+    // Tick 4 (t=+5s, inside 4s backoff until +6s): still excluded from claim.
+    fakeNow.set(NOW.plusSeconds(5));
+    assertThat(relay.relayOnce()).isZero();
+    assertThat(badPrepAttempts.get()).isEqualTo(2);
+
+    // Tick 5 (t=+6s, 4s backoff elapsed): failure 3/3 reaches threshold -> FAILED storage_error.
+    fakeNow.set(NOW.plusSeconds(6));
+    assertThat(relay.relayOnce()).isZero();
+    assertThat(badPrepAttempts.get()).isEqualTo(3);
+    assertFailedAndHandled(badJob.getId(), OutboxRelay.STORAGE_ERROR_CODE);
+
+    // Tick 6 (t=+100s): handled row is never retried again.
+    fakeNow.set(NOW.plusSeconds(100));
+    assertThat(relay.relayOnce()).isZero();
+    assertThat(badPrepAttempts.get()).isEqualTo(3);
   }
 
   private void assertFailedAndHandled(UUID jobId, String expectedErrorCode) {

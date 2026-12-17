@@ -79,8 +79,18 @@ public class SqsAiConfig {
         JobRequestFactory requestFactory,
         JobQueue jobQueue,
         JobService jobService,
-        Clock clock) {
-      return new OutboxRelay(jdbc, transactionManager, requestFactory, jobQueue, jobService, clock);
+        Clock clock,
+        AiProperties properties) {
+      return new OutboxRelay(
+          jdbc,
+          transactionManager,
+          requestFactory,
+          jobQueue,
+          jobService,
+          clock,
+          properties.relayMaxPrepareFailures(),
+          properties.relayBackoffInitial(),
+          properties.relayBackoffMax());
     }
 
     /** Creates the {@link JobEventConsumer} that polls and applies worker events. */

@@ -10,6 +10,10 @@ import org.springframework.context.SmartLifecycle;
 /**
  * Runs {@link JobEventConsumer#pollOnce()} in a dedicated single thread while the application
  * context is running and {@code orci.ai.enabled=true}, stopping cleanly on shutdown.
+ *
+ * <p>Recoverable {@link RuntimeException}s are logged and retried after a brief backoff. Fatal
+ * {@link Error}s or unexpected {@link Throwable}s are logged, transition {@link #isRunning()} to
+ * {@code false}, and exit the loop cleanly so health/lifecycle state reflects reality.
  */
 public class AiEventConsumerRunner implements SmartLifecycle {
 
@@ -60,16 +64,28 @@ public class AiEventConsumerRunner implements SmartLifecycle {
   }
 
   private void runLoop() {
-    while (running.get() && !Thread.currentThread().isInterrupted()) {
-      try {
-        consumer.pollOnce();
-      } catch (RuntimeException exception) {
-        if (!running.get() || Thread.currentThread().isInterrupted()) {
+    try {
+      while (running.get() && !Thread.currentThread().isInterrupted()) {
+        try {
+          consumer.pollOnce();
+        } catch (RuntimeException exception) {
+          if (!running.get() || Thread.currentThread().isInterrupted()) {
+            break;
+          }
+          LOG.warn("Event consumer poll failed; retrying after backoff", exception);
+          sleepBackoff();
+        } catch (Error error) {
+          LOG.error("Fatal error in event consumer loop; stopping runner", error);
+          running.set(false);
+          break;
+        } catch (Throwable throwable) {
+          LOG.error("Unexpected throwable in event consumer loop; stopping runner", throwable);
+          running.set(false);
           break;
         }
-        LOG.warn("Event consumer poll failed; retrying after backoff", exception);
-        sleepBackoff();
       }
+    } finally {
+      running.set(false);
     }
   }
 

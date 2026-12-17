@@ -4,6 +4,7 @@ import com.thewings.orci.jobs.transport.AiRoute;
 import com.thewings.orci.jobs.transport.QueueRole;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.net.URI;
@@ -24,6 +25,11 @@ import org.springframework.validation.annotation.Validated;
  * @param sqs SQS broker connection and client timeout settings
  * @param queues queue names for restoration, recognition and events
  * @param relayInterval delay between outbox relay cycles (default {@code 1s})
+ * @param relayMaxPrepareFailures consecutive per-row preparation failures before failing the job
+ *     and marking the outbox row handled (default {@code 5})
+ * @param relayBackoffInitial initial per-row backoff after a transient preparation failure (default
+ *     {@code 2s})
+ * @param relayBackoffMax maximum capped per-row preparation backoff (default {@code 1m})
  * @param watchdogInterval delay between watchdog {@code sweep} cycles (default {@code 1m})
  * @param eventWait SQS long-poll wait duration for the events queue (default {@code 20s}, max
  *     {@code 20s})
@@ -36,6 +42,9 @@ public record AiProperties(
     @DefaultValue @Valid @NotNull Sqs sqs,
     @DefaultValue @Valid @NotNull Queues queues,
     @DefaultValue("1s") @NotNull Duration relayInterval,
+    @DefaultValue("5") @Min(1) int relayMaxPrepareFailures,
+    @DefaultValue("2s") @NotNull Duration relayBackoffInitial,
+    @DefaultValue("1m") @NotNull Duration relayBackoffMax,
     @DefaultValue("1m") @NotNull Duration watchdogInterval,
     @DefaultValue("20s") @NotNull Duration eventWait) {
 
@@ -46,6 +55,27 @@ public record AiProperties(
   @AssertTrue(message = "relayInterval must be positive")
   public boolean isRelayIntervalPositive() {
     return relayInterval == null || (!relayInterval.isZero() && !relayInterval.isNegative());
+  }
+
+  /** Validates that {@code relayBackoffInitial} is strictly positive. */
+  @AssertTrue(message = "relayBackoffInitial must be positive")
+  public boolean isRelayBackoffInitialPositive() {
+    return relayBackoffInitial == null
+        || (!relayBackoffInitial.isZero() && !relayBackoffInitial.isNegative());
+  }
+
+  /**
+   * Validates that {@code relayBackoffMax} is positive and at least {@code relayBackoffInitial}.
+   */
+  @AssertTrue(message = "relayBackoffMax must be >= relayBackoffInitial")
+  public boolean isRelayBackoffMaxValid() {
+    if (relayBackoffMax == null) {
+      return true;
+    }
+    if (relayBackoffMax.isZero() || relayBackoffMax.isNegative()) {
+      return false;
+    }
+    return relayBackoffInitial == null || relayBackoffMax.compareTo(relayBackoffInitial) >= 0;
   }
 
   /** Validates that {@code watchdogInterval} is strictly positive. */

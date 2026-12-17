@@ -120,6 +120,9 @@ class JobEventCodecAndAiPropertiesTest {
           assertThat(props.queues().recognition()).isEqualTo("orci-recognition-requests");
           assertThat(props.queues().events()).isEqualTo("orci-job-events");
           assertThat(props.relayInterval()).isEqualTo(Duration.ofSeconds(1));
+          assertThat(props.relayMaxPrepareFailures()).isEqualTo(5);
+          assertThat(props.relayBackoffInitial()).isEqualTo(Duration.ofSeconds(2));
+          assertThat(props.relayBackoffMax()).isEqualTo(Duration.ofMinutes(1));
           assertThat(props.watchdogInterval()).isEqualTo(Duration.ofMinutes(1));
           assertThat(props.eventWait()).isEqualTo(Duration.ofSeconds(20));
         });
@@ -177,6 +180,36 @@ class JobEventCodecAndAiPropertiesTest {
 
     propertiesRunner
         .withPropertyValues("orci.ai.event-wait=20s", "orci.ai.sqs.api-call-attempt-timeout=20s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.relay-max-prepare-failures=0")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.relay-backoff-initial=0s")
+        .run(
+            context -> {
+              assertThat(context).hasFailed();
+              assertThat(context.getStartupFailure())
+                  .rootCause()
+                  .isInstanceOf(BindValidationException.class);
+            });
+
+    propertiesRunner
+        .withPropertyValues("orci.ai.relay-backoff-initial=10s", "orci.ai.relay-backoff-max=5s")
         .run(
             context -> {
               assertThat(context).hasFailed();
