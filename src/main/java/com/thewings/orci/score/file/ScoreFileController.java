@@ -49,7 +49,8 @@ public class ScoreFileController {
   public List<ScoreFileUploadUrlResponse> createScoreFileUploadUrls(
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
       @PathVariable UUID versionId,
-      @NotEmpty @RequestBody List<@Valid ScoreFileUploadUrlRequestItem> request) {
+      @NotEmpty @ContiguousFileOrders @RequestBody
+          List<@Valid ScoreFileUploadUrlRequestItem> request) {
     return fileService.createScoreFileUploadUrls(caller.userId(), versionId, request);
   }
 
@@ -62,7 +63,8 @@ public class ScoreFileController {
   public List<ScoreFileResponse> createScoreFiles(
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
       @PathVariable UUID versionId,
-      @NotEmpty @RequestBody List<@Valid ScoreFileCreateRequestItem> request) {
+      @NotEmpty @ContiguousFileOrders @RequestBody
+          List<@Valid ScoreFileCreateRequestItem> request) {
     return fileService.createScoreFiles(caller.userId(), versionId, request);
   }
 

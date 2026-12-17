@@ -233,6 +233,53 @@ class FileRegistrationIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.code").value("DERIVED_VERSION"));
   }
 
+  /**
+   * Non-contiguous or duplicate fileOrder values fail registration validation with 400 errors[].
+   */
+  @Test
+  void rejectsNonContiguousOrDuplicateFileOrdersOnRegistration() throws Exception {
+    Account leader = auth.newAccount("leader");
+    UUID group = org.createOrchestra(leader, "G");
+    UUID scoreId = scores.createScore(leader, group, "S");
+    UUID versionId = versions.createFirstDraft(leader, scoreId);
+    String prefix = "uploads/" + versionId + "/" + leader.userId() + "/";
+
+    // Single item with fileOrder=1 instead of 0.
+    mvc.perform(
+            post("/api/v1/score-versions/" + versionId + "/score-files")
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "[{\"objectKey\":\""
+                        + prefix
+                        + Ids.next()
+                        + "_1_1000.png\",\"fileType\":\"IMAGE\",\"fileOrder\":1}]"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1));
+
+    // Duplicate: fileOrder 0 and 0.
+    mvc.perform(
+            post("/api/v1/score-versions/" + versionId + "/score-files")
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "[{\"objectKey\":\""
+                        + prefix
+                        + Ids.next()
+                        + "_0_1000.png\",\"fileType\":\"IMAGE\",\"fileOrder\":0},"
+                        + "{\"objectKey\":\""
+                        + prefix
+                        + Ids.next()
+                        + "_0_1000.png\",\"fileType\":\"IMAGE\",\"fileOrder\":0}]"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1));
+
+    assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId)).isEmpty();
+    assertThat(jobService.list(versionId, PageRequest.of(0, 10)).getContent()).isEmpty();
+  }
+
   private ResultActions register(Account caller, UUID versionId, String objectKey)
       throws Exception {
     return mvc.perform(

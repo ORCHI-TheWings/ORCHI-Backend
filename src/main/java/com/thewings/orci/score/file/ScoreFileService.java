@@ -207,14 +207,7 @@ public class ScoreFileService {
           @Override
           public void afterCompletion(int status) {
             if (status != STATUS_COMMITTED) {
-              for (String finalKey : copiedFinalKeys) {
-                try {
-                  objectStore.delete(finalKey);
-                } catch (RuntimeException exception) {
-                  LOG.warn(
-                      "Failed to clean up copied object {} after rollback", finalKey, exception);
-                }
-              }
+              deleteCopiedFinalKeysQuietly(copiedFinalKeys);
             }
           }
         });
@@ -222,8 +215,24 @@ public class ScoreFileService {
     List<ScoreFile> saved = new ArrayList<>(validated.size());
     for (ValidatedUpload upload : validated) {
       String finalKey = finalKey(version.getScoreId(), versionId, upload.fileOrder(), upload.ext());
-      objectStore.copy(upload.objectKey(), finalKey);
+      try {
+        objectStore.copy(upload.objectKey(), finalKey);
+      } catch (ObjectNotFoundException exception) {
+        deleteCopiedFinalKeysQuietly(copiedFinalKeys);
+        copiedFinalKeys.clear();
+        throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
+      }
       copiedFinalKeys.add(finalKey);
+      try {
+        // Re-verify the copied final object to close the TOCTOU window between pre-copy checks
+        // and the server-side copy (the client still holds the presigned upload PUT URL).
+        verifyObjectMatches(
+            finalKey, upload.expectedByteSize(), upload.expectedContentType(), upload.ext());
+      } catch (DomainException exception) {
+        deleteCopiedFinalKeysQuietly(copiedFinalKeys);
+        copiedFinalKeys.clear();
+        throw exception;
+      }
       uploadKeysToDelete.add(upload.objectKey());
       saved.add(
           files.save(new ScoreFile(versionId, finalKey, upload.fileType(), upload.fileOrder())));
@@ -232,6 +241,16 @@ public class ScoreFileService {
 
     jobService.submit(JobType.RECOGNITION, versionId, null);
     return saved.stream().map(this::toResponse).toList();
+  }
+
+  private void deleteCopiedFinalKeysQuietly(List<String> finalKeys) {
+    for (String finalKey : finalKeys) {
+      try {
+        objectStore.delete(finalKey);
+      } catch (RuntimeException exception) {
+        LOG.warn("Failed to clean up copied object {} after failure", finalKey, exception);
+      }
+    }
   }
 
   private void requireAcceptsFileRegistration(ScoreVersion version) {
@@ -250,7 +269,6 @@ public class ScoreFileService {
     if (items.size() > uploadProperties.maxFiles()) {
       throw new DomainException(ApiErrorCode.UPLOAD_LIMIT_EXCEEDED);
     }
-    long maxBytes = uploadProperties.maxBytes().toBytes();
     FileType batchFileType = null;
     Set<Integer> seenOrders = new HashSet<>();
     for (ScoreFileUploadUrlRequestItem item : items) {
@@ -261,7 +279,7 @@ public class ScoreFileService {
       if (!matchesFileType(item.fileType(), contentType)) {
         throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
       }
-      if (item.byteSize() > maxBytes) {
+      if (item.byteSize() > uploadProperties.maxBytesFor(contentType)) {
         throw new DomainException(ApiErrorCode.UPLOAD_LIMIT_EXCEEDED);
       }
       if (batchFileType == null) {
@@ -284,7 +302,6 @@ public class ScoreFileService {
       throw new DomainException(ApiErrorCode.UPLOAD_LIMIT_EXCEEDED);
     }
     String expectedPrefix = uploadPrefix(version.getId(), callerId);
-    long maxBytes = uploadProperties.maxBytes().toBytes();
     FileType batchFileType = null;
     Set<Integer> seenOrders = new HashSet<>();
     Set<String> seenKeys = new HashSet<>();
@@ -305,7 +322,7 @@ public class ScoreFileService {
 
       ParsedUploadKey parsed = parseUploadKey(item.objectKey(), expectedPrefix);
       if (parsed.byteSize() < 1L
-          || parsed.byteSize() > maxBytes
+          || parsed.byteSize() > uploadProperties.maxBytesFor(parsed.contentType())
           || !uploadProperties.allowedContentTypes().contains(parsed.contentType())) {
         throw new DomainException(ApiErrorCode.UPLOAD_LIMIT_EXCEEDED);
       }
@@ -314,31 +331,40 @@ public class ScoreFileService {
         throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
       }
 
-      ObjectInfo info =
-          objectStore
-              .head(item.objectKey())
-              .orElseThrow(() -> new DomainException(ApiErrorCode.UPLOAD_MISMATCH));
-      if (info.contentLength() != parsed.byteSize()) {
-        throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
-      }
-      if (info.contentType() != null
-          && !normalizeContentType(info.contentType()).equals(parsed.contentType())) {
-        throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
-      }
-      byte[] header;
-      try {
-        header = objectStore.readRange(item.objectKey(), 0L, FileSignatures.HEADER_BYTES);
-      } catch (ObjectNotFoundException exception) {
-        throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
-      }
-      if (!FileSignatures.matches(parsed.ext(), header)) {
-        throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
-      }
+      verifyObjectMatches(item.objectKey(), parsed.byteSize(), parsed.contentType(), parsed.ext());
 
       result.add(
-          new ValidatedUpload(item.objectKey(), item.fileType(), item.fileOrder(), parsed.ext()));
+          new ValidatedUpload(
+              item.objectKey(),
+              item.fileType(),
+              item.fileOrder(),
+              parsed.ext(),
+              parsed.byteSize(),
+              parsed.contentType()));
     }
     return result;
+  }
+
+  private void verifyObjectMatches(
+      String key, long expectedByteSize, String expectedContentType, String ext) {
+    ObjectInfo info =
+        objectStore.head(key).orElseThrow(() -> new DomainException(ApiErrorCode.UPLOAD_MISMATCH));
+    if (info.contentLength() != expectedByteSize) {
+      throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
+    }
+    if (info.contentType() != null
+        && !normalizeContentType(info.contentType()).equals(expectedContentType)) {
+      throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
+    }
+    byte[] header;
+    try {
+      header = objectStore.readRange(key, 0L, FileSignatures.HEADER_BYTES);
+    } catch (ObjectNotFoundException exception) {
+      throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
+    }
+    if (!FileSignatures.matches(ext, header)) {
+      throw new DomainException(ApiErrorCode.UPLOAD_MISMATCH);
+    }
   }
 
   private static ParsedUploadKey parseUploadKey(String objectKey, String expectedPrefix) {
@@ -393,5 +419,11 @@ public class ScoreFileService {
 
   private record ParsedUploadKey(int fileOrder, long byteSize, String ext, String contentType) {}
 
-  private record ValidatedUpload(String objectKey, FileType fileType, int fileOrder, String ext) {}
+  private record ValidatedUpload(
+      String objectKey,
+      FileType fileType,
+      int fileOrder,
+      String ext,
+      long expectedByteSize,
+      String expectedContentType) {}
 }

@@ -15,4 +15,5 @@ import jakarta.validation.constraints.NotNull;
  */
 @Schema(name = "ScoreFileCreateRequestItem")
 public record ScoreFileCreateRequestItem(
-    @NotBlank String objectKey, @NotNull FileType fileType, @NotNull @Min(0) Integer fileOrder) {}
+    @NotBlank String objectKey, @NotNull FileType fileType, @NotNull @Min(0) Integer fileOrder)
+    implements OrderedFileItem {}

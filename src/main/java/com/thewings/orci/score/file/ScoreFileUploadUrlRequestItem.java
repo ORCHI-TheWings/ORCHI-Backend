@@ -19,4 +19,5 @@ public record ScoreFileUploadUrlRequestItem(
     @NotNull FileType fileType,
     @NotBlank String contentType,
     @NotNull @Min(1) Long byteSize,
-    @NotNull @Min(0) Integer fileOrder) {}
+    @NotNull @Min(0) Integer fileOrder)
+    implements OrderedFileItem {}

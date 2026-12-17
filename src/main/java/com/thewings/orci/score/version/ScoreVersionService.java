@@ -149,11 +149,7 @@ public class ScoreVersionService {
       versions.saveAndFlush(created);
     } catch (DataIntegrityViolationException exception) {
       if (DatabaseConstraints.violated(exception, ONE_DRAFT_INDEX)) {
-        Optional<ScoreVersion> existing =
-            versions.findByScoreIdAndVersionStatus(scoreId, VersionStatus.DRAFT);
-        throw existing
-            .map(ScoreVersionService::draftAlreadyOpen)
-            .orElseGet(() -> new DomainException(ApiErrorCode.DRAFT_ALREADY_OPEN));
+        throw new DomainException(ApiErrorCode.DRAFT_ALREADY_OPEN);
       }
       throw exception;
     }

@@ -108,6 +108,49 @@ class UploadUrlIT extends IntegrationTestBase {
     requestUploadUrls(conductor, draftId, validBody).andExpect(status().isForbidden());
   }
 
+  /** Non-contiguous or duplicate fileOrder values fail validation with 400 and errors[]. */
+  @Test
+  void rejectsNonContiguousOrDuplicateFileOrders() throws Exception {
+    Account leader = auth.newAccount("leader");
+    UUID group = org.createOrchestra(leader, "G");
+    UUID scoreId = scores.createScore(leader, group, "S");
+    UUID draftId = versions.createFirstDraft(leader, scoreId);
+
+    // Single item with fileOrder=1 instead of 0.
+    requestUploadUrls(
+            leader,
+            draftId,
+            "[{\"fileType\":\"IMAGE\",\"contentType\":\"image/png\","
+                + "\"byteSize\":1000,\"fileOrder\":1}]")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1));
+
+    // Gap: fileOrder 0 and 2 (missing 1).
+    requestUploadUrls(
+            leader,
+            draftId,
+            "[{\"fileType\":\"IMAGE\",\"contentType\":\"image/png\","
+                + "\"byteSize\":1000,\"fileOrder\":0},"
+                + "{\"fileType\":\"IMAGE\",\"contentType\":\"image/png\","
+                + "\"byteSize\":1000,\"fileOrder\":2}]")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1));
+
+    // Duplicate: fileOrder 0 and 0.
+    requestUploadUrls(
+            leader,
+            draftId,
+            "[{\"fileType\":\"IMAGE\",\"contentType\":\"image/png\","
+                + "\"byteSize\":1000,\"fileOrder\":0},"
+                + "{\"fileType\":\"IMAGE\",\"contentType\":\"image/png\","
+                + "\"byteSize\":1000,\"fileOrder\":0}]")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1));
+  }
+
   private ResultActions requestUploadUrls(Account caller, UUID versionId, String jsonBody)
       throws Exception {
     return mvc.perform(

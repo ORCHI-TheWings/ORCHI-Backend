@@ -2,6 +2,7 @@ package com.thewings.orci.score.version;
 
 import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -90,11 +91,12 @@ class PublishDiscardIT extends IntegrationTestBase {
             .getId();
 
     // S5: draft VX authored by X whose membership in P is WITHDRAWN.
-    UUID formerMembership = org.addMember(leader, part, formerLeader.userId());
+    final UUID formerMembership = org.addMember(leader, part, formerLeader.userId());
     mvc.perform(
             post("/api/v1/memberships/" + formerMembership + "/leave")
                 .with(bearer(formerLeader.accessToken())))
-        .andExpect(status().isOk());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.membershipStatus").value("WITHDRAWN"));
     UUID s5 = scores.createScore(leader, part, "S5");
     final UUID vx =
         scoreVersions
@@ -182,6 +184,10 @@ class PublishDiscardIT extends IntegrationTestBase {
         .isEqualTo(VersionStatus.DISCARDED);
 
     // 6. Part leader L cannot discard VX authored by withdrawn X -> 403; VX stays DRAFT.
+    mvc.perform(
+            get("/api/v1/memberships/" + formerMembership).with(bearer(formerLeader.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.membershipStatus").value("WITHDRAWN"));
     ScoreVersion vxBefore = scoreVersions.findById(vx).orElseThrow();
     mvc.perform(
             post("/api/v1/score-versions/" + vx + "/discard").with(bearer(leader.accessToken())))
