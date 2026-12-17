@@ -80,8 +80,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-64, AT-65, AT-66, AT-67 and AT-83: 14-day retention cleanup across all packages and object
- * storage.
+ * AT-07, AT-64, AT-65, AT-66, AT-67 and AT-83: 14-day retention cleanup across all packages and
+ * object storage.
  */
 @TestPropertySource(properties = "orci.ops.scheduling-enabled=false")
 class RetentionPurgeIT extends IntegrationTestBase {
@@ -481,7 +481,8 @@ class RetentionPurgeIT extends IntegrationTestBase {
   /**
    * AT-67: withdrawn user W (T-15d) loses sessions/runs/feedbacks/reports while keeping the User
    * row; withdrawn user X (T-13d) keeps sessions; T-15d WITHDRAWN membership is purged while T-13d
-   * stays; revoked and expired refresh tokens are purged while active valid tokens remain.
+   * stays; refresh tokens revoked or expired before the 14-day cutoff are purged while active valid
+   * tokens remain.
    */
   @Test
   void withdrawnUsersResultsAndMembershipsPurged() throws Exception {
@@ -544,7 +545,7 @@ class RetentionPurgeIT extends IntegrationTestBase {
         .andExpect(status().isOk());
     setMembershipStatusChangedAt(m13Id, NOW.minus(Duration.ofDays(13)));
 
-    // Revoked refresh token (from logout) and expired refresh token (unrevoked, expires_at < NOW).
+    // Revoked refresh token (T-15d) and expired refresh token (unrevoked, T-15d).
     AuthFixtures.Tokens revokedPair = auth.login(leader.email(), leader.password());
     mvc.perform(
             post("/api/v1/auth/logout")
@@ -553,16 +554,11 @@ class RetentionPurgeIT extends IntegrationTestBase {
                 .content(auth.json(Map.of("refreshToken", revokedPair.refreshToken()))))
         .andExpect(status().isNoContent());
     final String revokedHash = AuthFixtures.refreshTokenHash(revokedPair.refreshToken());
+    setRefreshTokenRevokedAt(revokedHash, NOW.minus(Duration.ofDays(15)));
 
     AuthFixtures.Tokens expiredPair = auth.login(leader.email(), leader.password());
-    String expiredHash = AuthFixtures.refreshTokenHash(expiredPair.refreshToken());
-    jdbc.update(
-        "UPDATE refresh_token SET expires_at = :expiredAt WHERE token_hash = :hash",
-        new MapSqlParameterSource()
-            .addValue(
-                "expiredAt",
-                OffsetDateTime.ofInstant(NOW.minus(Duration.ofHours(1)), ZoneOffset.UTC))
-            .addValue("hash", expiredHash));
+    final String expiredHash = AuthFixtures.refreshTokenHash(expiredPair.refreshToken());
+    setRefreshTokenExpiresAt(expiredHash, NOW.minus(Duration.ofDays(15)));
 
     final String activeLeaderRefreshHash = AuthFixtures.refreshTokenHash(leader.refreshToken());
 
@@ -623,10 +619,62 @@ class RetentionPurgeIT extends IntegrationTestBase {
     assertThat(count("membership", "membership_id = :id", m15Id)).isZero();
     assertThat(count("membership", "membership_id = :id", m13Id)).isEqualTo(1L);
 
-    // Revoked and expired refresh tokens purged; active leader token stays.
+    // Revoked and expired refresh tokens past cutoff purged; active leader token stays.
     assertThat(countByHash(revokedHash)).isZero();
     assertThat(countByHash(expiredHash)).isZero();
     assertThat(countByHash(activeLeaderRefreshHash)).isEqualTo(1L);
+  }
+
+  /**
+   * AT-07: refresh tokens are purged only when {@code revoked_at <= cutoff} or {@code expires_at <=
+   * cutoff} (cutoff = T-14d); tokens revoked at T-13d, expired at T-1d, or still valid stay intact.
+   */
+  @Test
+  void refreshTokensPurgedOnlyBeforeCutoff() throws Exception {
+    assertThat(retentionProperties.period()).isEqualTo(Duration.ofDays(14));
+
+    Account user = auth.newAccount("at07-user");
+    final String validHash = AuthFixtures.refreshTokenHash(user.refreshToken());
+
+    // Revoked at T-15d (before cutoff -> purged).
+    AuthFixtures.Tokens revoked15 = auth.login(user.email(), user.password());
+    logoutRefreshToken(revoked15);
+    final String revoked15Hash = AuthFixtures.refreshTokenHash(revoked15.refreshToken());
+    setRefreshTokenRevokedAt(revoked15Hash, NOW.minus(Duration.ofDays(15)));
+
+    // Revoked at T-13d (after cutoff -> kept).
+    AuthFixtures.Tokens revoked13 = auth.login(user.email(), user.password());
+    logoutRefreshToken(revoked13);
+    final String revoked13Hash = AuthFixtures.refreshTokenHash(revoked13.refreshToken());
+    setRefreshTokenRevokedAt(revoked13Hash, NOW.minus(Duration.ofDays(13)));
+
+    // Expired at T-15d, unrevoked (before cutoff -> purged).
+    AuthFixtures.Tokens expired15 = auth.login(user.email(), user.password());
+    final String expired15Hash = AuthFixtures.refreshTokenHash(expired15.refreshToken());
+    setRefreshTokenExpiresAt(expired15Hash, NOW.minus(Duration.ofDays(15)));
+
+    // Expired at T-1d, unrevoked (after cutoff -> kept).
+    AuthFixtures.Tokens expired1 = auth.login(user.email(), user.password());
+    final String expired1Hash = AuthFixtures.refreshTokenHash(expired1.refreshToken());
+    setRefreshTokenExpiresAt(expired1Hash, NOW.minus(Duration.ofDays(1)));
+
+    // Sanity check: all 5 tokens present before purge.
+    assertThat(count("refresh_token", "user_id = :id", user.userId())).isEqualTo(5L);
+    assertThat(countByHash(revoked15Hash)).isEqualTo(1L);
+    assertThat(countByHash(revoked13Hash)).isEqualTo(1L);
+    assertThat(countByHash(expired15Hash)).isEqualTo(1L);
+    assertThat(countByHash(expired1Hash)).isEqualTo(1L);
+    assertThat(countByHash(validHash)).isEqualTo(1L);
+
+    retentionCleanupJob.runOnce();
+
+    // Only revoked T-15d and expired T-15d are removed; the other 3 remain.
+    assertThat(countByHash(revoked15Hash)).isZero();
+    assertThat(countByHash(expired15Hash)).isZero();
+    assertThat(countByHash(revoked13Hash)).isEqualTo(1L);
+    assertThat(countByHash(expired1Hash)).isEqualTo(1L);
+    assertThat(countByHash(validHash)).isEqualTo(1L);
+    assertThat(count("refresh_token", "user_id = :id", user.userId())).isEqualTo(3L);
   }
 
   /**
@@ -851,16 +899,11 @@ class RetentionPurgeIT extends IntegrationTestBase {
     versions.discard(leader, draftWithChildren);
     setVersionStatusChangedAt(draftWithChildren, NOW.minus(Duration.ofDays(15)));
 
-    // Expired refresh token that AccountPurgeStep must still delete even after an earlier failure.
+    // Expired refresh token (T-15d) that AccountPurgeStep must still delete after an earlier
+    // failure.
     AuthFixtures.Tokens expiredPair = auth.login(leader.email(), leader.password());
     final String expiredHash = AuthFixtures.refreshTokenHash(expiredPair.refreshToken());
-    jdbc.update(
-        "UPDATE refresh_token SET expires_at = :expiredAt WHERE token_hash = :hash",
-        new MapSqlParameterSource()
-            .addValue(
-                "expiredAt",
-                OffsetDateTime.ofInstant(NOW.minus(Duration.ofHours(2)), ZoneOffset.UTC))
-            .addValue("hash", expiredHash));
+    setRefreshTokenExpiresAt(expiredHash, NOW.minus(Duration.ofDays(15)));
 
     PurgeStep failingNotationStep =
         new PurgeStep() {
@@ -904,13 +947,7 @@ class RetentionPurgeIT extends IntegrationTestBase {
     Account leader = auth.newAccount("lock-ret-leader");
     AuthFixtures.Tokens expiredPair = auth.login(leader.email(), leader.password());
     final String expiredHash = AuthFixtures.refreshTokenHash(expiredPair.refreshToken());
-    jdbc.update(
-        "UPDATE refresh_token SET expires_at = :expiredAt WHERE token_hash = :hash",
-        new MapSqlParameterSource()
-            .addValue(
-                "expiredAt",
-                OffsetDateTime.ofInstant(NOW.minus(Duration.ofHours(2)), ZoneOffset.UTC))
-            .addValue("hash", expiredHash));
+    setRefreshTokenExpiresAt(expiredHash, NOW.minus(Duration.ofDays(15)));
 
     try (Connection holder = dataSource.getConnection()) {
       assertThat(advisoryLock(holder, "SELECT pg_try_advisory_lock(?)")).isTrue();
@@ -1099,6 +1136,31 @@ class RetentionPurgeIT extends IntegrationTestBase {
         new MapSqlParameterSource()
             .addValue("at", OffsetDateTime.ofInstant(at, ZoneOffset.UTC))
             .addValue("id", membershipId));
+  }
+
+  private void logoutRefreshToken(AuthFixtures.Tokens tokens) throws Exception {
+    mvc.perform(
+            post("/api/v1/auth/logout")
+                .with(bearer(tokens.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(auth.json(Map.of("refreshToken", tokens.refreshToken()))))
+        .andExpect(status().isNoContent());
+  }
+
+  private void setRefreshTokenRevokedAt(String tokenHash, Instant at) {
+    jdbc.update(
+        "UPDATE refresh_token SET revoked_at = :at WHERE token_hash = :hash",
+        new MapSqlParameterSource()
+            .addValue("at", OffsetDateTime.ofInstant(at, ZoneOffset.UTC))
+            .addValue("hash", tokenHash));
+  }
+
+  private void setRefreshTokenExpiresAt(String tokenHash, Instant at) {
+    jdbc.update(
+        "UPDATE refresh_token SET expires_at = :at WHERE token_hash = :hash",
+        new MapSqlParameterSource()
+            .addValue("at", OffsetDateTime.ofInstant(at, ZoneOffset.UTC))
+            .addValue("hash", tokenHash));
   }
 
   private void setJobTimestamps(UUID jobId, Instant at) {
