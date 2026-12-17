@@ -39,7 +39,8 @@ public class RequestFingerprints {
     canonical.put("rangeSnapshot", canonicalize(request.rangeSnapshot()));
     canonical.put("scorePartId", request.scorePartId().toString());
     canonical.put("sessionId", request.sessionId().toString());
-    canonical.put("startedAt", request.startedAt().toInstant().toString());
+    canonical.put(
+        "startedAt", PracticeClockPolicy.truncateToMicros(request.startedAt()).toString());
     canonical.put("userId", userId.toString());
     canonical.put("versionId", request.versionId().toString());
     return sha256Hex(canonical);
@@ -63,11 +64,12 @@ public class RequestFingerprints {
 
     Map<String, Object> canonical = new TreeMap<>();
     canonical.put("comprehensiveFeedbacks", feedbacks);
-    canonical.put("endedAt", request.endedAt().toInstant().toString());
+    canonical.put("endedAt", PracticeClockPolicy.truncateToMicros(request.endedAt()).toString());
     canonical.put("rangeSnapshot", canonicalize(request.rangeSnapshot()));
     canonical.put("runNumber", request.runNumber());
     canonical.put("sessionId", sessionId.toString());
-    canonical.put("startedAt", request.startedAt().toInstant().toString());
+    canonical.put(
+        "startedAt", PracticeClockPolicy.truncateToMicros(request.startedAt()).toString());
     return sha256Hex(canonical);
   }
 

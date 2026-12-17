@@ -37,7 +37,7 @@ class OpenApiContractTest extends IntegrationTestBase {
   private static final Set<String> HTTP_METHODS =
       Set.of("get", "put", "post", "delete", "patch", "head", "options", "trace");
 
-  /** Operations of the merged features: authentication and users (A2). */
+  /** Operations of the merged features plus newly added F20 lifetime stats operation. */
   private static final Set<String> IMPLEMENTED =
       Set.of(
           "login",
@@ -48,7 +48,8 @@ class OpenApiContractTest extends IntegrationTestBase {
           "getUser",
           "updateUser",
           "withdrawUser",
-          "changePassword");
+          "changePassword",
+          "getLifetimePracticeStats");
 
   @Autowired MockMvc mvc;
 
@@ -62,7 +63,7 @@ class OpenApiContractTest extends IntegrationTestBase {
     Set<Operation> snapshot = snapshotOperations();
     List<Operation> exposed = exposedOperations();
 
-    assertThat(snapshot).hasSize(81);
+    assertThat(snapshot).hasSize(82);
     assertThat(exposed).doesNotHaveDuplicates();
     assertThat(exposed.stream().map(Operation::operationId)).doesNotHaveDuplicates();
     assertThat(snapshot).containsAll(exposed);

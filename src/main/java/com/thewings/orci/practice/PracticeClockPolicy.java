@@ -4,13 +4,21 @@ import com.thewings.orci.common.error.ApiErrorCode;
 import com.thewings.orci.common.error.DomainException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 /**
- * Enforces the practice timestamp ordering and future-skew rules (specification §1.5, E-11).
+ * Enforces the practice timestamp ordering, truncation and future-skew rules (specification §1.5,
+ * E-11).
  *
  * <ul>
+ *   <li>Precision: incoming client timestamps are truncated to microseconds ({@link
+ *       ChronoUnit#MICROS}) before validation, fingerprinting and storage so PostgreSQL {@code
+ *       timestamptz} rounding cannot alter stored values or break ordering constraints.
  *   <li>Ordering: {@code session.startedAt <= run.startedAt < run.endedAt <= session.endedAt} and
  *       {@code session.startedAt <= session.endedAt}; violations throw {@link
  *       ApiErrorCode#TIMESTAMP_ORDER}.
@@ -31,14 +39,30 @@ public class PracticeClockPolicy {
   }
 
   /**
+   * Truncates {@code timestamp} to microsecond precision matching PostgreSQL {@code timestamptz}.
+   */
+  public static Instant truncateToMicros(Instant timestamp) {
+    return Objects.requireNonNull(timestamp, "timestamp").truncatedTo(ChronoUnit.MICROS);
+  }
+
+  /** Converts {@code timestamp} to UTC and truncates it to microsecond precision. */
+  public static Instant truncateToMicros(OffsetDateTime timestamp) {
+    return truncateToMicros(Objects.requireNonNull(timestamp, "timestamp").toInstant());
+  }
+
+  /** Returns today's calendar date in {@code zone} according to the application clock. */
+  public LocalDate todayIn(ZoneId zone) {
+    return clock.instant().atZone(Objects.requireNonNull(zone, "zone")).toLocalDate();
+  }
+
+  /**
    * Validates the start time of a new practice session.
    *
    * @throws DomainException {@code 400 TIMESTAMP_IN_FUTURE} when {@code startedAt} exceeds the
    *     configured future tolerance
    */
   public void validateSessionStart(Instant startedAt) {
-    Objects.requireNonNull(startedAt, "startedAt");
-    requireNotInFuture(startedAt);
+    requireNotInFuture(truncateToMicros(startedAt));
   }
 
   /**
@@ -49,14 +73,14 @@ public class PracticeClockPolicy {
    *     timestamp exceeds the configured future tolerance
    */
   public void validateRun(Instant sessionStartedAt, Instant runStartedAt, Instant runEndedAt) {
-    Objects.requireNonNull(sessionStartedAt, "sessionStartedAt");
-    Objects.requireNonNull(runStartedAt, "runStartedAt");
-    Objects.requireNonNull(runEndedAt, "runEndedAt");
-    if (runStartedAt.isBefore(sessionStartedAt) || !runEndedAt.isAfter(runStartedAt)) {
+    Instant sessionStart = truncateToMicros(sessionStartedAt);
+    Instant runStart = truncateToMicros(runStartedAt);
+    Instant runEnd = truncateToMicros(runEndedAt);
+    if (runStart.isBefore(sessionStart) || !runEnd.isAfter(runStart)) {
       throw new DomainException(ApiErrorCode.TIMESTAMP_ORDER);
     }
-    requireNotInFuture(runStartedAt);
-    requireNotInFuture(runEndedAt);
+    requireNotInFuture(runStart);
+    requireNotInFuture(runEnd);
   }
 
   /**
@@ -73,13 +97,14 @@ public class PracticeClockPolicy {
    */
   public void validateSessionEnd(
       Instant sessionStartedAt, Instant latestRunEndedAt, Instant sessionEndedAt) {
-    Objects.requireNonNull(sessionStartedAt, "sessionStartedAt");
-    Objects.requireNonNull(sessionEndedAt, "sessionEndedAt");
-    if (sessionEndedAt.isBefore(sessionStartedAt)
-        || (latestRunEndedAt != null && sessionEndedAt.isBefore(latestRunEndedAt))) {
+    Instant sessionStart = truncateToMicros(sessionStartedAt);
+    Instant latestRunEnd = latestRunEndedAt == null ? null : truncateToMicros(latestRunEndedAt);
+    Instant sessionEnd = truncateToMicros(sessionEndedAt);
+    if (sessionEnd.isBefore(sessionStart)
+        || (latestRunEnd != null && sessionEnd.isBefore(latestRunEnd))) {
       throw new DomainException(ApiErrorCode.TIMESTAMP_ORDER);
     }
-    requireNotInFuture(sessionEndedAt);
+    requireNotInFuture(sessionEnd);
   }
 
   /** Returns the latest client timestamp currently accepted under the configured tolerance. */

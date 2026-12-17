@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,9 +34,14 @@ class PracticeClockPolicyTest {
   void acceptsTimestampsUpToFutureToleranceAndRejectsBeyond() {
     assertThatCode(() -> policy.validateSessionStart(CLOCK_NOW.plus(Duration.ofMinutes(5))))
         .doesNotThrowAnyException();
+    assertThatCode(
+            () -> policy.validateSessionStart(CLOCK_NOW.plus(Duration.ofMinutes(5)).plusNanos(999)))
+        .doesNotThrowAnyException();
 
     assertThatThrownBy(
-            () -> policy.validateSessionStart(CLOCK_NOW.plus(Duration.ofMinutes(5)).plusNanos(1)))
+            () ->
+                policy.validateSessionStart(
+                    CLOCK_NOW.plus(Duration.ofMinutes(5)).plus(1, ChronoUnit.MICROS)))
         .isInstanceOf(DomainException.class)
         .extracting(ex -> ((DomainException) ex).problem())
         .isEqualTo(ApiErrorCode.TIMESTAMP_IN_FUTURE);
@@ -207,5 +213,19 @@ class PracticeClockPolicyTest {
     RequestFingerprints fingerprints = new RequestFingerprints(new ObjectMapper());
     assertThat(fingerprints.forSession(userId, reqA))
         .isNotEqualTo(fingerprints.forSession(userId, reqB));
+  }
+
+  @Test
+  void truncatesSubMicrosecondTimestampsBeforeOrderValidation() {
+    Instant sessionStart = Instant.parse("2026-12-14T10:00:00Z");
+    assertThatThrownBy(
+            () ->
+                policy.validateRun(
+                    sessionStart,
+                    Instant.parse("2026-12-14T10:01:00.000000100Z"),
+                    Instant.parse("2026-12-14T10:01:00.000000900Z")))
+        .isInstanceOf(DomainException.class)
+        .extracting(ex -> ((DomainException) ex).problem())
+        .isEqualTo(ApiErrorCode.TIMESTAMP_ORDER);
   }
 }

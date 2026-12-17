@@ -441,4 +441,68 @@ class SessionCreateIT extends IntegrationTestBase {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("SESSION_ID_CONFLICT"));
   }
+
+  @Test
+  void truncatesSubMicrosecondSessionTimestampsBeforeFingerprintingValidationAndStorage()
+      throws Exception {
+    Account conductor = auth.newAccount("conductor-smicro");
+    Account leader = auth.newAccount("leader-smicro");
+    Account member = auth.newAccount("member-smicro");
+
+    UUID root = org.createOrchestra(conductor, "OrchestraSMicro");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreSMicro");
+    UUID sp = scores.createScorePart(leader, score, "1st");
+    UUID va = versions.createFirstDraft(leader, score);
+    recognition.complete(
+        va,
+        Spec.of(
+            MeasureSpec.of(
+                sp,
+                "m-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    versions.publish(leader, va);
+
+    UUID sessionId = Ids.next();
+    // 900ns sub-microsecond fraction is truncated (not rounded up to .123457Z).
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        PracticeFixtures.sessionBody(
+                            sessionId, va, sp, 96.0, "2026-11-05T08:30:00.123456900Z"))))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.startedAt").value("2026-11-05T08:30:00.123456Z"));
+
+    // Replay with same microsecond but different nanos (100ns) matches fingerprint -> 200 OK.
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        PracticeFixtures.sessionBody(
+                            sessionId, va, sp, 96.0, "2026-11-05T08:30:00.123456100Z"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.startedAt").value("2026-11-05T08:30:00.123456Z"));
+
+    // Ending with .123456200Z truncates to .123456Z == startedAt -> 200 OK, creditedSeconds = 0.
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/end")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        Map.of("status", "ENDED", "endedAt", "2026-11-05T08:30:00.123456200Z"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.session.endedAt").value("2026-11-05T08:30:00.123456Z"))
+        .andExpect(jsonPath("$.session.creditedSeconds").value(0));
+  }
 }

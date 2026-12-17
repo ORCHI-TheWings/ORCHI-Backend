@@ -11,7 +11,6 @@ import org.springframework.format.annotation.DateTimeFormat;
  * @param from inclusive start date in {@code User.timezone}
  * @param to inclusive end date in {@code User.timezone}
  */
-@ValidPracticeStatsRange
 public record PracticeStatsParams(
     @Schema(description = "시작 날짜 (User.timezone 기준)", requiredMode = Schema.RequiredMode.REQUIRED)
         @NotNull

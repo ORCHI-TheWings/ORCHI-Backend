@@ -45,6 +45,15 @@ public interface PracticeSessionRepository extends JpaRepository<PracticeSession
       UUID userId, Instant rangeStart, Instant rangeEndExclusive);
 
   /**
+   * Returns the sum of {@code creditedSeconds} across all sessions of {@code userId}, or {@code 0}
+   * when the user has no sessions.
+   */
+  @Query(
+      "select coalesce(sum(s.creditedSeconds), 0L) from PracticeSession s "
+          + "where s.userId = :userId")
+  long sumCreditedSecondsByUserId(UUID userId);
+
+  /**
    * Returns IDs of {@code IN_PROGRESS} sessions whose {@code startedAt} is at or before {@code
    * cutoff}, oldest first.
    */

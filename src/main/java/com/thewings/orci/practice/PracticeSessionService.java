@@ -5,7 +5,9 @@ import com.thewings.orci.account.UserRepository;
 import com.thewings.orci.common.error.ApiErrorCode;
 import com.thewings.orci.common.error.DatabaseConstraints;
 import com.thewings.orci.common.error.DomainException;
+import com.thewings.orci.common.error.GlobalExceptionHandler.FieldErrorResponse;
 import com.thewings.orci.common.error.HttpProblem;
+import com.thewings.orci.common.error.ProblemCode;
 import com.thewings.orci.common.json.JsonPayloads;
 import com.thewings.orci.common.page.PageParams;
 import com.thewings.orci.org.access.OrgAccess;
@@ -16,12 +18,15 @@ import com.thewings.orci.score.ScoreRepository;
 import com.thewings.orci.score.ScoreVersion;
 import com.thewings.orci.score.ScoreVersionReadiness;
 import com.thewings.orci.score.ScoreVersionRepository;
+import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,6 +35,7 @@ import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -48,8 +54,33 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PracticeSessionService {
 
   private static final String SESSION_PK_CONSTRAINT = "pk_practice_session";
+  private static final int MAX_STATS_RANGE_DAYS = 365;
   private static final Sort NEWEST_FIRST =
       Sort.by(Sort.Order.desc("startedAt"), Sort.Order.desc("id"));
+  private static final ProblemCode VALIDATION_PROBLEM =
+      new ProblemCode() {
+        private final URI aboutBlank = URI.create("about:blank");
+
+        @Override
+        public HttpStatus status() {
+          return HttpStatus.BAD_REQUEST;
+        }
+
+        @Override
+        public String title() {
+          return HttpStatus.BAD_REQUEST.getReasonPhrase();
+        }
+
+        @Override
+        public URI type() {
+          return aboutBlank;
+        }
+
+        @Override
+        public String code() {
+          return null;
+        }
+      };
 
   private final PracticeSessionRepository sessions;
   private final PracticeRunRepository runs;
@@ -211,6 +242,10 @@ public class PracticeSessionService {
   /**
    * Aggregates credited practice seconds over {@code [from, to]} in {@code User.timezone},
    * attributing each session entirely to the local date of its {@code startedAt} ({@code SELF}).
+   *
+   * <p>Rejects requests with {@code 400} and {@code errors[]} when {@code from > to}, {@code from}
+   * precedes the user's sign-up date in {@code User.timezone}, {@code to} is after today in {@code
+   * User.timezone}, or {@code [from, to]} exceeds {@value #MAX_STATS_RANGE_DAYS} inclusive days.
    */
   @Transactional(readOnly = true)
   public PracticeStatsResponse getPracticeStats(
@@ -219,6 +254,10 @@ public class PracticeSessionService {
     User user =
         users.findById(userId).orElseThrow(() -> new DomainException(HttpProblem.NOT_FOUND));
     ZoneId zone = ZoneId.of(user.getTimezone());
+    LocalDate signUpDate = user.getStatusChangedAt().atZone(zone).toLocalDate();
+    LocalDate today = clockPolicy.todayIn(zone);
+    validateStatsRange(from, to, signUpDate, today);
+
     Instant rangeStart = from.atStartOfDay(zone).toInstant();
     Instant rangeEndExclusive = to.plusDays(1).atStartOfDay(zone).toInstant();
 
@@ -244,6 +283,16 @@ public class PracticeSessionService {
             .map(entry -> new PracticeStatsResponse.DailyEntry(entry.getKey(), entry.getValue()))
             .toList();
     return new PracticeStatsResponse(totalSeconds, daily);
+  }
+
+  /**
+   * Returns the lifetime sum of {@code creditedSeconds} across all sessions of {@code userId},
+   * computed in SQL ({@code SELF}).
+   */
+  @Transactional(readOnly = true)
+  public LifetimePracticeStatsResponse getLifetimePracticeStats(UUID callerId, UUID userId) {
+    requireSelfUser(callerId, userId);
+    return new LifetimePracticeStatsResponse(sessions.sumCreditedSecondsByUserId(userId));
   }
 
   /**
@@ -295,7 +344,7 @@ public class PracticeSessionService {
       throw new DomainException(ApiErrorCode.INVALID_REFERENCE);
     }
 
-    Instant startedAt = request.startedAt().toInstant();
+    Instant startedAt = PracticeClockPolicy.truncateToMicros(request.startedAt());
     clockPolicy.validateSessionStart(startedAt);
 
     PracticeSession created =
@@ -333,7 +382,7 @@ public class PracticeSessionService {
             .orElse(null);
 
     if (targetStatus == SessionStatus.ENDED) {
-      Instant endedAt = requestedEnd.toInstant();
+      Instant endedAt = PracticeClockPolicy.truncateToMicros(requestedEnd);
       clockPolicy.validateSessionEnd(session.getStartedAt(), latestRunEndedAt, endedAt);
       long creditedSeconds = Duration.between(session.getStartedAt(), endedAt).getSeconds();
       session.end(SessionStatus.ENDED, endedAt, creditedSeconds);
@@ -357,6 +406,31 @@ public class PracticeSessionService {
     sessions.flush();
     return new PracticeSessionEndResultResponse(
         PracticeSessionResponse.of(session, jsonPayloads), reportResponse);
+  }
+
+  private static void validateStatsRange(
+      LocalDate from, LocalDate to, LocalDate signUpDate, LocalDate today) {
+    List<FieldErrorResponse> errors = new ArrayList<>();
+    if (from.isAfter(to)) {
+      errors.add(new FieldErrorResponse("from", "from must not be after to"));
+    }
+    if (from.isBefore(signUpDate)) {
+      errors.add(new FieldErrorResponse("from", "from must not be before user sign-up date"));
+    }
+    if (to.isAfter(today)) {
+      errors.add(new FieldErrorResponse("to", "to must not be after today"));
+    }
+    if (!from.isAfter(to) && to.toEpochDay() - from.toEpochDay() >= MAX_STATS_RANGE_DAYS) {
+      errors.add(
+          new FieldErrorResponse(
+              "to", "date range must not exceed " + MAX_STATS_RANGE_DAYS + " days"));
+    }
+    if (!errors.isEmpty()) {
+      Map<String, Object> extensions = new LinkedHashMap<>();
+      extensions.put("detail", "Validation failed");
+      extensions.put("errors", List.copyOf(errors));
+      throw new DomainException(VALIDATION_PROBLEM, extensions);
+    }
   }
 
   private void requireSelfUser(UUID callerId, UUID userId) {

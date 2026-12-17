@@ -391,4 +391,94 @@ class RunCreateIT extends IntegrationTestBase {
 
     assertThat(runs.findBySessionIdOrderByRunNumberAscIdAsc(sessionId)).isEmpty();
   }
+
+  @Test
+  void truncatesSubMicrosecondRunTimestampsBeforeValidationFingerprintingAndStorage()
+      throws Exception {
+    Account conductor = auth.newAccount("conductor-micro");
+    Account leader = auth.newAccount("leader-micro");
+    Account member = auth.newAccount("member-micro");
+
+    UUID root = org.createOrchestra(conductor, "OrchestraMicro");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreMicro");
+    UUID sp = scores.createScorePart(leader, score, "1st");
+    UUID va = versions.createFirstDraft(leader, score);
+    Result rec =
+        recognition.complete(
+            va,
+            Spec.of(
+                MeasureSpec.of(
+                    sp,
+                    "m-1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    UUID m1 = rec.measures().get(0).getId();
+    versions.publish(leader, va);
+
+    UUID sessionId = practice.createSession(member, va, sp, Instant.parse("2026-11-05T08:30:00Z"));
+    Map<String, Object> fb = PracticeFixtures.feedback(m1, null, "PITCH", "WITHIN", 0.90);
+
+    // Sub-microsecond pair: 100ns vs 400ns both truncate to 08:31:00Z -> 400 TIMESTAMP_ORDER
+    // (instead of passing Java ordering and crashing PostgreSQL CHECK with 500).
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        PracticeFixtures.runBody(
+                            1,
+                            "2026-11-05T08:31:00.000000100Z",
+                            "2026-11-05T08:31:00.000000400Z",
+                            List.of(fb)))))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("TIMESTAMP_ORDER"));
+
+    // Valid sub-microsecond timestamps are truncated to micros before fingerprinting and storage.
+    String createdBody =
+        mvc.perform(
+                post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                    .with(bearer(member.accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        objectMapper.writeValueAsString(
+                            PracticeFixtures.runBody(
+                                1,
+                                "2026-11-05T08:31:00.123456789Z",
+                                "2026-11-05T08:35:00.987654999Z",
+                                List.of(fb)))))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.startedAt").value("2026-11-05T08:31:00.123456Z"))
+            .andExpect(jsonPath("$.endedAt").value("2026-11-05T08:35:00.987654Z"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    String runId = objectMapper.readTree(createdBody).get("runId").asString();
+
+    // Reading back from DB returns the exact truncated microsecond timestamps (no rounding drift).
+    mvc.perform(get("/api/v1/practice-runs/" + runId).with(bearer(member.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.startedAt").value("2026-11-05T08:31:00.123456Z"))
+        .andExpect(jsonPath("$.endedAt").value("2026-11-05T08:35:00.987654Z"));
+
+    // Replay with the microsecond-truncated form matches the stored fingerprint -> 200 OK.
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    objectMapper.writeValueAsString(
+                        PracticeFixtures.runBody(
+                            1,
+                            "2026-11-05T08:31:00.123456Z",
+                            "2026-11-05T08:35:00.987654Z",
+                            List.of(fb)))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.runId").value(runId));
+  }
 }

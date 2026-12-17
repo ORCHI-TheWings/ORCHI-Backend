@@ -109,8 +109,8 @@ public class PracticeRunService {
       throw new DomainException(ApiErrorCode.SESSION_CLOSED);
     }
 
-    Instant runStartedAt = request.startedAt().toInstant();
-    Instant runEndedAt = request.endedAt().toInstant();
+    Instant runStartedAt = PracticeClockPolicy.truncateToMicros(request.startedAt());
+    Instant runEndedAt = PracticeClockPolicy.truncateToMicros(request.endedAt());
     clockPolicy.validateRun(session.getStartedAt(), runStartedAt, runEndedAt);
 
     validateFeedbackReferences(

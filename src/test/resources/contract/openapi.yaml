@@ -2239,20 +2239,20 @@ paths:
       tags: [ 연습 ]
       summary: 연습시간 통계
       operationId: getPracticeStats
-      description: "쿼리 `from`·`to`(날짜). 응답 `{ totalSeconds, daily: [{ date, seconds }] }` — 날짜는 `User.timezone` 기준, 자정을 넘긴 세션은 시작한 날에 귀속 (HIST-004)"
+      description: "쿼리 `from`·`to`(날짜). 응답 `{ totalSeconds, daily: [{ date, seconds }] }` — 날짜는 `User.timezone` 기준, 자정을 넘긴 세션은 시작한 날에 귀속 (HIST-004). 조회 기간은 최대 365일(양끝 포함), `from`은 사용자 가입일(`User.timezone`) 이상, `to`는 오늘(`User.timezone`) 이하, `from <= to`여야 한다."
       x-permission: SELF
       parameters:
         - name: from
           in: query
           required: true
-          description: 시작 날짜 (`User.timezone` 기준)
+          description: 시작 날짜 (`User.timezone` 기준, 가입일 이상)
           schema:
             type: string
             format: date
         - name: to
           in: query
           required: true
-          description: 끝 날짜 (`User.timezone` 기준)
+          description: 끝 날짜 (`User.timezone` 기준, 오늘 이하, 최대 365일 범위)
           schema:
             type: string
             format: date
@@ -2264,7 +2264,33 @@ paths:
               schema:
                 $ref: "#/components/schemas/PracticeStats"
         "400":
-          $ref: "#/components/responses/BadRequest"
+          description: "검증 실패 (`from > to`, `from < 가입일`, `to > 오늘`, 또는 조회 기간이 365일을 초과)"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /users/{userId}/practice-stats/lifetime:
+    parameters:
+      - $ref: "#/components/parameters/userId"
+    get:
+      tags: [ 연습 ]
+      summary: 전체 기간 연습시간
+      operationId: getLifetimePracticeStats
+      description: 사용자의 모든 연습 세션 인정 시간 합계 (`credited_seconds` 합, 세션이 없으면 0)
+      x-permission: SELF
+      responses:
+        "200":
+          description: 전체 기간 통계
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LifetimePracticeStats"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -3680,6 +3706,13 @@ components:
                 format: date
               seconds:
                 type: integer
+    LifetimePracticeStats:
+      type: object
+      required: [ totalSeconds ]
+      properties:
+        totalSeconds:
+          type: integer
+          description: 전체 기간의 총 연습시간(초)
     PracticeRun:
       type: object
       required: [ runId, sessionId, runNumber, rangeSnapshot, startedAt, endedAt ]

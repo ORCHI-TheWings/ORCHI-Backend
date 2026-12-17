@@ -76,6 +76,17 @@ public class PracticeSessionController {
     return sessionService.getPracticeStats(caller.userId(), userId, params.from(), params.to());
   }
 
+  /**
+   * {@code getLifetimePracticeStats} ({@code SELF}): total lifetime credited practice time across
+   * all sessions of {@code userId}.
+   */
+  @GetMapping("/users/{userId}/practice-stats/lifetime")
+  public LifetimePracticeStatsResponse getLifetimePracticeStats(
+      @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
+      @PathVariable UUID userId) {
+    return sessionService.getLifetimePracticeStats(caller.userId(), userId);
+  }
+
   /** {@code getPracticeSession} ({@code SELF}): returns one practice session. */
   @GetMapping("/practice-sessions/{sessionId}")
   public PracticeSessionResponse getPracticeSession(
