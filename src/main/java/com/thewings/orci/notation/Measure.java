@@ -83,4 +83,14 @@ public class Measure extends UuidEntity {
   public boolean isExcluded() {
     return excluded;
   }
+
+  /** Marks this measure as excluded from default practice playback. */
+  public void exclude() {
+    this.excluded = true;
+  }
+
+  /** Restores this measure to default practice playback. */
+  public void include() {
+    this.excluded = false;
+  }
 }
