@@ -280,6 +280,90 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     }
   }
 
+  /**
+   * F2: publishing a new version cancels active {@code RECOGNITION} jobs on the superseded version
+   * with {@code version_superseded} while leaving {@code PDF_EXPORT} and {@code ACCOMPANIMENT} jobs
+   * untouched, and any late {@code SUCCEEDED} event for that recognition job is ignored.
+   */
+  @Test
+  void publishCancelsRecognitionOfSupersededVersion() throws Exception {
+    Account leader = auth.newAccount("f2-supersede-leader");
+    UUID groupId = org.createOrchestra(leader, "F2-Supersede-G-" + Ids.next());
+    UUID scoreId = scores.createScore(leader, groupId, "F2-Supersede-Score");
+    scores.createScorePart(leader, scoreId, "Part 1");
+    UUID v1 = versions.createAndPublishFirst(leader, scoreId);
+
+    UUID v1AccompanimentJobId = jobService.latest(JobType.ACCOMPANIMENT, v1).orElseThrow().getId();
+    assertThat(jobService.get(v1AccompanimentJobId).getStatus()).isEqualTo(JobStatus.QUEUED);
+
+    UUID v1RecognitionJobId = jobService.submit(JobType.RECOGNITION, v1, leader.userId()).getId();
+    assertThat(jobService.get(v1RecognitionJobId).getStatus()).isEqualTo(JobStatus.QUEUED);
+
+    String pdfJobBody =
+        mvc.perform(
+                post("/api/v1/score-versions/" + v1 + "/processing-jobs")
+                    .with(bearer(leader.accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"jobType\":\"PDF_EXPORT\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.jobType").value("PDF_EXPORT"))
+            .andExpect(jsonPath("$.status").value("QUEUED"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    final UUID v1PdfJobId =
+        UUID.fromString(objectMapper.readTree(pdfJobBody).get("jobId").asString());
+
+    String attemptPrefix = NotationJsonFixtures.attemptPrefix(v1, v1RecognitionJobId, 1);
+    Artifact notation = NotationJsonFixtures.build(v1RecognitionJobId, v1, Ids.next(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, attemptPrefix, notation);
+
+    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
+    versions.publish(leader, v2);
+
+    assertThat(scoreVersions.findById(v1).orElseThrow().getVersionStatus())
+        .isEqualTo(VersionStatus.SUPERSEDED);
+    assertThat(scoreVersions.findById(v2).orElseThrow().getVersionStatus())
+        .isEqualTo(VersionStatus.ACTIVE);
+
+    ProcessingJob recognitionAfter = jobService.get(v1RecognitionJobId);
+    assertThat(recognitionAfter.getStatus()).isEqualTo(JobStatus.FAILED);
+    assertThat(recognitionAfter.getErrorCode()).isEqualTo(JobService.VERSION_SUPERSEDED);
+    assertThat(recognitionAfter.getFinishedAt()).isEqualTo(NOW);
+    assertThat(recognitionAfter.getResultRef()).isNull();
+
+    ProcessingJob pdfAfter = jobService.get(v1PdfJobId);
+    assertThat(pdfAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(pdfAfter.getErrorCode()).isNull();
+    assertThat(pdfAfter.getFinishedAt()).isNull();
+
+    ProcessingJob accompanimentAfter = jobService.get(v1AccompanimentJobId);
+    assertThat(accompanimentAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
+    assertThat(accompanimentAfter.getErrorCode()).isNull();
+    assertThat(accompanimentAfter.getFinishedAt()).isNull();
+
+    Instant startedAt = NOW.plusSeconds(2);
+    EventResult lateResult =
+        jobService.onEvent(
+            new JobEvent(
+                v1RecognitionJobId,
+                JobType.RECOGNITION,
+                v1,
+                1,
+                JobEventType.SUCCEEDED,
+                WORKER_VERSION,
+                startedAt,
+                startedAt.plusSeconds(30),
+                notation.toEventResult(storageProperties.bucket(), attemptPrefix),
+                null));
+    assertThat(lateResult).isEqualTo(EventResult.IGNORED);
+    assertThat(measures.countByVersionId(v1)).isZero();
+    assertThat(elements.findByVersionId(v1)).isEmpty();
+    assertThat(jobService.get(v1RecognitionJobId).getStatus()).isEqualTo(JobStatus.FAILED);
+    assertThat(jobService.get(v1RecognitionJobId).getErrorCode())
+        .isEqualTo(JobService.VERSION_SUPERSEDED);
+  }
+
   private void runDiscardVsSucceededEventRace(Account leader, UUID groupId, int iteration)
       throws Exception {
     UUID scoreId = scores.createScore(leader, groupId, "F1-Race-Score-" + iteration);

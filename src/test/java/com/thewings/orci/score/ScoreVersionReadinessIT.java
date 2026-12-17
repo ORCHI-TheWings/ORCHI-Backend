@@ -56,24 +56,29 @@ class ScoreVersionReadinessIT extends IntegrationTestBase {
     Account leader = auth.newAccount("leader");
     UUID root = org.createOrchestra(conductor, "R");
     UUID part = org.createSubGroup(conductor, root, "P", leader.userId());
-    UUID scoreId = scores.createScore(leader, part, "S1");
 
-    UUID v0 = versions.createAndPublishFirst(leader, scoreId);
+    // Chain of 1 derived version: oneHopV1 -> oneHopV0.
+    UUID oneHopScoreId = scores.createScore(leader, part, "S1-OneHop");
+    UUID oneHopV0 = versions.createAndPublishFirst(leader, oneHopScoreId);
+    jobService.submit(JobType.RECOGNITION, oneHopV0, leader.userId());
+    UUID oneHopV1 = versions.deriveDraft(leader, oneHopScoreId, oneHopV0);
+    final List<String> oneHopSql =
+        SqlCapture.capture(() -> assertReadiness(leader, oneHopV1, "RECOGNIZING", 0));
+
+    // Chain of 4 derived versions: v4 -> v3 -> v2 -> v1 -> v0.
+    // Publish v0..v3 before submitting the root recognition job so publishing v1 does not cancel
+    // v0's job on supersede.
+    UUID fourHopScoreId = scores.createScore(leader, part, "S1-FourHop");
+    UUID v0 = versions.createAndPublishFirst(leader, fourHopScoreId);
+    UUID v1 = versions.deriveDraft(leader, fourHopScoreId, v0);
+    versions.publish(leader, v1);
+    UUID v2 = versions.deriveDraft(leader, fourHopScoreId, v1);
+    versions.publish(leader, v2);
+    UUID v3 = versions.deriveDraft(leader, fourHopScoreId, v2);
+    versions.publish(leader, v3);
+    UUID v4 = versions.deriveDraft(leader, fourHopScoreId, v3);
     final ProcessingJob recognitionJob =
         jobService.submit(JobType.RECOGNITION, v0, leader.userId());
-
-    // Chain of 1 derived version: v1 -> v0.
-    UUID v1 = versions.deriveDraft(leader, scoreId, v0);
-    final List<String> oneHopSql =
-        SqlCapture.capture(() -> assertReadiness(leader, v1, "RECOGNIZING", 0));
-
-    // Extend to 4 derived versions: v4 -> v3 -> v2 -> v1 -> v0.
-    versions.publish(leader, v1);
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
-    versions.publish(leader, v2);
-    UUID v3 = versions.deriveDraft(leader, scoreId, v2);
-    versions.publish(leader, v3);
-    UUID v4 = versions.deriveDraft(leader, scoreId, v3);
 
     List<String> fourHopSql =
         SqlCapture.capture(() -> assertReadiness(leader, v4, "RECOGNIZING", 0));

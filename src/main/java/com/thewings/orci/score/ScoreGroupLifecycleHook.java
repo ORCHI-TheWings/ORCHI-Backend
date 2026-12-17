@@ -112,8 +112,8 @@ class ScoreGroupLifecycleHook implements GroupLifecycleHook {
     if (toDiscard.isEmpty()) {
       return;
     }
-    // Cancel active jobs in ascending version ID order before changing version statuses so both
-    // discard and worker-event paths acquire locks in job -> score_version order.
+    // Lock order: score lock -> job rows (cancelActive) -> version update.
+    // The worker event path locks only the job row and must never take the score lock.
     toDiscard.sort(Comparator.comparing(ScoreVersion::getId));
     for (ScoreVersion version : toDiscard) {
       jobService.cancelActive(version.getId(), JobService.VERSION_DISCARDED);
