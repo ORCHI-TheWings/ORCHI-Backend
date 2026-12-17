@@ -527,6 +527,16 @@ class RecognitionResultIT extends IntegrationTestBase {
     String p5 = NotationJsonFixtures.attemptPrefix(d5.versionId(), d5.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, p5, a5);
     assertInvalidResultFailsCleanly(leader, d5, a5.toEventResult("wrong-bucket", p5));
+
+    // 5. Missing pages[].fileId (required UUID per spec §5.5)
+    DraftFixture d6 = createRunningTwoPartDraft(leader, "F13-missing-fileid");
+    Artifact a6 = NotationJsonFixtures.twoPartStandard(d6.jobId(), d6.versionId(), d6.fileId());
+    ObjectNode n6 = NotationJsonFixtures.parseObject(a6.bytes());
+    ((ObjectNode) n6.get("pages").get(0)).remove("fileId");
+    Artifact m6 = NotationJsonFixtures.fromNode(n6, a6.summary());
+    String p6 = NotationJsonFixtures.attemptPrefix(d6.versionId(), d6.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p6, m6);
+    assertInvalidResultFailsCleanly(leader, d6, m6.toEventResult(bucket, p6));
   }
 
   /**

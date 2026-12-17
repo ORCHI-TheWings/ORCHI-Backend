@@ -30,6 +30,7 @@ import com.thewings.orci.support.NotationJsonFixtures;
 import com.thewings.orci.support.NotationJsonFixtures.Artifact;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.jdbc.UncategorizedSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -565,6 +569,106 @@ class RecognitionResultHandlerTest {
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
         .isInstanceOf(ResultInvalidException.class)
         .hasCauseInstanceOf(DataIntegrityViolationException.class);
+    verifyNoInteractions(measures, elements);
+  }
+
+  @Test
+  void propagatesTransientDbErrorsAndConvertsSqlState22DataExceptions() {
+    final UUID scoreId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    final JobView job = runningJob(jobId, versionId, 1);
+    final String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+    final Map<String, Object> validResult = base.toEventResult("orci", prefix);
+
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
+    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
+        .thenReturn(
+            List.of(
+                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+
+    // 1. Transient connection failure -> propagates unchanged (NOT ResultInvalidException)
+    CannotGetJdbcConnectionException connFailure =
+        new CannotGetJdbcConnectionException("pool exhausted");
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenThrow(connFailure);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isSameAs(connFailure);
+
+    // 2. Transient query timeout -> propagates unchanged (NOT ResultInvalidException)
+    QueryTimeoutException timeoutFailure = new QueryTimeoutException("statement timeout");
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenThrow(timeoutFailure);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isSameAs(timeoutFailure);
+
+    // 3. Non-22 SQLState (08006 connection error) -> propagates unchanged
+    UncategorizedSQLException networkError =
+        new UncategorizedSQLException(
+            "jsonb verify", "SELECT ...", new SQLException("connection reset", "08006"));
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenThrow(networkError);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isSameAs(networkError);
+
+    // 4. SQLState 22003 (numeric value out of range) -> ResultInvalidException
+    UncategorizedSQLException numericOverflow =
+        new UncategorizedSQLException(
+            "jsonb verify", "SELECT ...", new SQLException("value overflows numeric", "22003"));
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenThrow(numericOverflow);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isInstanceOf(ResultInvalidException.class)
+        .hasCause(numericOverflow);
+
+    // 5. SQLState 22P02 (invalid text representation) -> ResultInvalidException
+    UncategorizedSQLException invalidJsonb =
+        new UncategorizedSQLException(
+            "jsonb verify", "SELECT ...", new SQLException("invalid input syntax", "22P02"));
+    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
+        .thenThrow(invalidJsonb);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isInstanceOf(ResultInvalidException.class)
+        .hasCause(invalidJsonb);
+
+    verifyNoInteractions(measures, elements);
+  }
+
+  @Test
+  void requiresPagesFileIdAndFormatsSummaryMismatchMessage() {
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    JobView job = runningJob(jobId, versionId, 1);
+    String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+
+    // 1. Missing pages[].fileId -> ResultInvalidException
+    ObjectNode missingFileId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) missingFileId.get("pages").get(0)).remove("fileId");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(missingFileId, base.summary()));
+
+    // 2. Non-UUID pages[].fileId -> ResultInvalidException
+    ObjectNode badFileId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) badFileId.get("pages").get(0)).put("fileId", "not-a-uuid");
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(badFileId, base.summary()));
+
+    // 3. Summary mismatch message formats all 8 counts (no leftover %d)
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
+    Map<String, Object> mismatchedSummary = base.toEventResult("orci", prefix);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> summaryMap = (Map<String, Object>) mismatchedSummary.get("summary");
+    summaryMap.put("elementCount", 99);
+    assertThatThrownBy(
+            () -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", mismatchedSummary)))
+        .isInstanceOf(ResultInvalidException.class)
+        .hasMessageContaining("expected (parts=2, measures=6, elements=99, uncertain=1)")
+        .hasMessageContaining("actual (parts=2, measures=6, elements=10, uncertain=1)")
+        .hasMessageNotContaining("%d");
     verifyNoInteractions(measures, elements);
   }
 

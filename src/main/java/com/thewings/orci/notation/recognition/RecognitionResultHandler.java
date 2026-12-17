@@ -22,11 +22,14 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +40,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -432,17 +436,17 @@ public class RecognitionResultHandler implements JobResultHandler {
         || totalElements != expectedSummary.elementCount()
         || totalUncertainElements != expectedSummary.uncertainElementCount()) {
       throw new ResultInvalidException(
-          "notation.json summary mismatch: expected (parts=%d, measures=%d, elements=%d,"
-              + " uncertain=%d), actual (parts=%d, measures=%d, elements=%d, uncertain=%d)"
-                  .formatted(
-                      expectedSummary.partCount(),
-                      expectedSummary.measureCount(),
-                      expectedSummary.elementCount(),
-                      expectedSummary.uncertainElementCount(),
-                      parsedParts.size(),
-                      totalMeasures,
-                      totalElements,
-                      totalUncertainElements));
+          ("notation.json summary mismatch: expected (parts=%d, measures=%d, elements=%d,"
+                  + " uncertain=%d), actual (parts=%d, measures=%d, elements=%d, uncertain=%d)")
+              .formatted(
+                  expectedSummary.partCount(),
+                  expectedSummary.measureCount(),
+                  expectedSummary.elementCount(),
+                  expectedSummary.uncertainElementCount(),
+                  parsedParts.size(),
+                  totalMeasures,
+                  totalElements,
+                  totalUncertainElements));
     }
 
     return new ParsedNotation(parsedParts, List.copyOf(distinctJsonbValues));
@@ -469,8 +473,34 @@ public class RecognitionResultHandler implements JobResultHandler {
             }
           });
     } catch (DataAccessException exception) {
-      throw new ResultInvalidException("Serialized jsonb payload rejected by database", exception);
+      if (isDatabaseDataRejection(exception)) {
+        throw new ResultInvalidException(
+            "Serialized jsonb payload rejected by database", exception);
+      }
+      throw exception;
     }
+  }
+
+  private static boolean isDatabaseDataRejection(DataAccessException exception) {
+    if (exception instanceof DataIntegrityViolationException) {
+      return true;
+    }
+    Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    Throwable current = exception;
+    while (current != null && visited.add(current)) {
+      if (current instanceof SQLException sqlException) {
+        SQLException next = sqlException;
+        while (next != null) {
+          String sqlState = next.getSQLState();
+          if (sqlState != null && sqlState.startsWith("22")) {
+            return true;
+          }
+          next = next.getNextException();
+        }
+      }
+      current = current.getCause();
+    }
+    return false;
   }
 
   private static String buildJsonbVerifySql(int count) {
@@ -632,9 +662,7 @@ public class RecognitionResultHandler implements JobResultHandler {
       if (page == null || !page.isObject()) {
         throw new ResultInvalidException("notation.json pages[%d] must be an object".formatted(i));
       }
-      if (page.has("fileId")) {
-        requireJsonUuid(page, "fileId");
-      }
+      requireJsonUuid(page, "fileId");
       int fileOrder = requireJsonInt(page, "fileOrder");
       if (fileOrder < 0) {
         throw new ResultInvalidException(
