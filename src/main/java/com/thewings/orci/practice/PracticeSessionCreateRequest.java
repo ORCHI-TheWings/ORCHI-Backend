@@ -24,8 +24,8 @@ public record PracticeSessionCreateRequest(
     @NotNull @UuidV7Id UUID sessionId,
     @NotNull UUID versionId,
     @NotNull UUID scorePartId,
-    @NotNull Map<String, Object> rangeSnapshot,
-    @NotNull @Positive Double bpm,
-    @NotNull Map<String, Object> judgmentSnapshot,
-    @NotNull Map<String, Object> accompanimentSnapshot,
+    @NotNull @FiniteNumbers Map<String, Object> rangeSnapshot,
+    @NotNull @Finite @Positive Double bpm,
+    @NotNull @FiniteNumbers Map<String, Object> judgmentSnapshot,
+    @NotNull @FiniteNumbers Map<String, Object> accompanimentSnapshot,
     @NotNull OffsetDateTime startedAt) {}

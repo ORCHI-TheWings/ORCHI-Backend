@@ -20,7 +20,7 @@ import java.util.Map;
 @Schema(name = "PracticeRunCreateRequest")
 public record PracticeRunCreateRequest(
     @NotNull @Positive Integer runNumber,
-    @NotNull Map<String, Object> rangeSnapshot,
+    @NotNull @FiniteNumbers Map<String, Object> rangeSnapshot,
     @NotNull OffsetDateTime startedAt,
     @NotNull OffsetDateTime endedAt,
     @NotNull List<@Valid @NotNull ComprehensiveFeedbackCreateRequest> comprehensiveFeedbacks) {}

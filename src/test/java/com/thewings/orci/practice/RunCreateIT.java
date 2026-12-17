@@ -4,6 +4,7 @@ import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -480,5 +481,120 @@ class RunCreateIT extends IntegrationTestBase {
                             List.of(fb)))))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.runId").value(runId));
+  }
+
+  @Test
+  void rejectsNonFiniteNumbersInRunSnapshotsAndFeedbackWithValidationProblem() throws Exception {
+    Account conductor = auth.newAccount("conductor-rinf");
+    Account leader = auth.newAccount("leader-rinf");
+    Account member = auth.newAccount("member-rinf");
+
+    UUID root = org.createOrchestra(conductor, "OrchestraRInf");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreRInf");
+    UUID sp = scores.createScorePart(leader, score, "1st");
+    UUID va = versions.createFirstDraft(leader, score);
+    Result rec =
+        recognition.complete(
+            va,
+            Spec.of(
+                MeasureSpec.of(
+                    sp,
+                    "m-1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    UUID m1 = rec.measures().get(0).getId();
+    versions.publish(leader, va);
+
+    UUID sessionId = practice.createSession(member, va, sp, Instant.parse("2026-11-05T08:30:00Z"));
+
+    // 1. 1e400 in feedback confidence -> 400 validation problem.
+    String infConfidence =
+        """
+        {
+          "runNumber": 1,
+          "rangeSnapshot": {"fromMeasure": 1},
+          "startedAt": "2026-11-05T08:31:00Z",
+          "endedAt": "2026-11-05T08:35:00Z",
+          "comprehensiveFeedbacks": [
+            {
+              "measureId": "%s",
+              "metricType": "PITCH",
+              "basisSnapshot": {},
+              "observationPayload": {},
+              "judgmentStatus": "WITHIN",
+              "confidence": 1e400,
+              "analyzerVersion": "v1"
+            }
+          ]
+        }
+        """
+            .formatted(m1);
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infConfidence))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.detail").value("Validation failed"))
+        .andExpect(jsonPath("$.errors[0].field").value("comprehensiveFeedbacks[0].confidence"));
+
+    // 2. 1e400 inside run rangeSnapshot -> 400 validation problem.
+    String infRange =
+        """
+        {
+          "runNumber": 1,
+          "rangeSnapshot": {"bound": 1e400},
+          "startedAt": "2026-11-05T08:31:00Z",
+          "endedAt": "2026-11-05T08:35:00Z",
+          "comprehensiveFeedbacks": []
+        }
+        """;
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infRange))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.errors[0].field").value("rangeSnapshot"));
+
+    // 3. 1e400 inside feedback basisSnapshot -> 400 validation problem.
+    String infBasis =
+        """
+        {
+          "runNumber": 1,
+          "rangeSnapshot": {},
+          "startedAt": "2026-11-05T08:31:00Z",
+          "endedAt": "2026-11-05T08:35:00Z",
+          "comprehensiveFeedbacks": [
+            {
+              "measureId": "%s",
+              "metricType": "PITCH",
+              "basisSnapshot": {"tolerance": 1e400},
+              "observationPayload": {},
+              "judgmentStatus": "WITHIN",
+              "confidence": 0.9,
+              "analyzerVersion": "v1"
+            }
+          ]
+        }
+        """
+            .formatted(m1);
+    mvc.perform(
+            post("/api/v1/practice-sessions/" + sessionId + "/practice-runs")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infBasis))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.errors[0].field").value("comprehensiveFeedbacks[0].basisSnapshot"));
+
+    assertThat(runs.findBySessionIdOrderByRunNumberAscIdAsc(sessionId)).isEmpty();
   }
 }

@@ -32,16 +32,18 @@ public interface PracticeSessionRepository extends JpaRepository<PracticeSession
   boolean existsByUserIdAndScoreId(UUID userId, UUID scoreId);
 
   /**
-   * Returns sessions of {@code userId} whose {@code startedAt} falls in {@code [rangeStart,
-   * rangeEndExclusive)}.
+   * Returns lightweight {@code (startedAt, creditedSeconds)} projections for sessions of {@code
+   * userId} whose {@code startedAt} falls in {@code [rangeStart, rangeEndExclusive)}, avoiding
+   * loading {@code jsonb} snapshot columns.
    */
   @Query(
-      "select s from PracticeSession s "
+      "select new com.thewings.orci.practice.PracticeStatRow(s.startedAt, s.creditedSeconds) "
+          + "from PracticeSession s "
           + "where s.userId = :userId "
           + "and s.startedAt >= :rangeStart "
           + "and s.startedAt < :rangeEndExclusive "
           + "order by s.startedAt asc, s.id asc")
-  List<PracticeSession> findByUserIdAndStartedAtInRange(
+  List<PracticeStatRow> findStatsByUserIdAndStartedAtInRange(
       UUID userId, Instant rangeStart, Instant rangeEndExclusive);
 
   /**

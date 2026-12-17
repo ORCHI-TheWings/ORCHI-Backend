@@ -24,8 +24,8 @@ public record ComprehensiveFeedbackCreateRequest(
     @NotNull UUID measureId,
     UUID elementId,
     @NotBlank @Pattern(regexp = "^[A-Z][A-Z0-9_]*$") String metricType,
-    @NotNull Map<String, Object> basisSnapshot,
-    @NotNull Map<String, Object> observationPayload,
+    @NotNull @FiniteNumbers Map<String, Object> basisSnapshot,
+    @NotNull @FiniteNumbers Map<String, Object> observationPayload,
     @NotNull JudgmentStatus judgmentStatus,
-    @NotNull Double confidence,
+    @NotNull @Finite Double confidence,
     @NotBlank String analyzerVersion) {}

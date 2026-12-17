@@ -1,6 +1,7 @@
 package com.thewings.orci.practice;
 
 import static com.thewings.orci.support.AuthFixtures.bearer;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -26,6 +27,8 @@ import com.thewings.orci.support.RecognitionFixtures.Spec;
 import com.thewings.orci.support.ScoreFixtures;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -119,19 +122,39 @@ class PracticeStatsIT extends IntegrationTestBase {
         Instant.parse("2026-11-05T01:00:00Z"),
         Instant.parse("2026-11-05T01:10:00Z"));
 
-    // First query: totalSeconds = 2400, daily = [(2026-11-04, 1800), (2026-11-05, 600)].
-    mvc.perform(
-            get("/api/v1/users/" + member.userId() + "/practice-stats")
-                .param("from", "2026-11-04")
-                .param("to", "2026-11-05")
-                .with(bearer(member.accessToken())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.totalSeconds").value(2400))
-        .andExpect(jsonPath("$.daily.length()").value(2))
-        .andExpect(jsonPath("$.daily[0].date").value("2026-11-04"))
-        .andExpect(jsonPath("$.daily[0].seconds").value(1800))
-        .andExpect(jsonPath("$.daily[1].date").value("2026-11-05"))
-        .andExpect(jsonPath("$.daily[1].seconds").value(600));
+    // First query: totalSeconds = 2400, daily = [(2026-11-04, 1800), (2026-11-05, 600)], and SQL
+    // selects only started_at & credited_seconds (not jsonb snapshots).
+    List<String> statsSql =
+        SqlCapture.capture(
+            () -> {
+              try {
+                mvc.perform(
+                        get("/api/v1/users/" + member.userId() + "/practice-stats")
+                            .param("from", "2026-11-04")
+                            .param("to", "2026-11-05")
+                            .with(bearer(member.accessToken())))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalSeconds").value(2400))
+                    .andExpect(jsonPath("$.daily.length()").value(2))
+                    .andExpect(jsonPath("$.daily[0].date").value("2026-11-04"))
+                    .andExpect(jsonPath("$.daily[0].seconds").value(1800))
+                    .andExpect(jsonPath("$.daily[1].date").value("2026-11-05"))
+                    .andExpect(jsonPath("$.daily[1].seconds").value(600));
+              } catch (Exception exception) {
+                throw new AssertionError(exception);
+              }
+            });
+    assertThat(statsSql)
+        .anyMatch(
+            sql -> {
+              String lower = sql.toLowerCase(Locale.ROOT);
+              return lower.contains("practice_session")
+                  && lower.contains("started_at")
+                  && lower.contains("credited_seconds")
+                  && !lower.contains("range_snapshot")
+                  && !lower.contains("judgment_snapshot")
+                  && !lower.contains("accompaniment_snapshot");
+            });
 
     // Delete X -> 2400 becomes 600, 2026-11-04 entry disappears.
     mvc.perform(delete("/api/v1/practice-sessions/" + sessionX).with(bearer(member.accessToken())))

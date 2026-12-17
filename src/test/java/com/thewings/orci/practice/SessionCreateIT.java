@@ -4,6 +4,7 @@ import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -576,5 +577,135 @@ class SessionCreateIT extends IntegrationTestBase {
                 .content(bodyEmpty))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("SESSION_ID_CONFLICT"));
+  }
+
+  @Test
+  void rejectsNonFiniteNumbersInBpmAndSnapshotsWithValidationProblem() throws Exception {
+    Account conductor = auth.newAccount("conductor-inf");
+    Account leader = auth.newAccount("leader-inf");
+    Account member = auth.newAccount("member-inf");
+
+    UUID root = org.createOrchestra(conductor, "OrchestraInf");
+    UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
+    org.addMember(leader, partGroup, member.userId());
+
+    UUID score = scores.createScore(leader, partGroup, "ScoreInf");
+    UUID spa = scores.createScorePart(leader, score, "1st");
+    UUID va = versions.createFirstDraft(leader, score);
+    recognition.complete(
+        va,
+        Spec.of(
+            MeasureSpec.of(
+                spa,
+                "m-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
+    versions.publish(leader, va);
+
+    String startedAt = NOW.minusSeconds(600).toString();
+
+    // 1. 1e400 in bpm -> 400 validation problem with errors[{field: "bpm"}].
+    String infBpm =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {"fromMeasure": 1},
+          "bpm": 1e400,
+          "judgmentSnapshot": {},
+          "accompanimentSnapshot": {},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(Ids.next(), va, spa, startedAt);
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infBpm))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.detail").value("Validation failed"))
+        .andExpect(jsonPath("$.errors[0].field").value("bpm"));
+
+    // 2. 1e400 inside rangeSnapshot -> 400 validation problem with errors[{field:
+    // "rangeSnapshot"}].
+    String infRange =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {"nested": [{"limit": 1e400}]},
+          "bpm": 96,
+          "judgmentSnapshot": {},
+          "accompanimentSnapshot": {},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(Ids.next(), va, spa, startedAt);
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infRange))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.detail").value("Validation failed"))
+        .andExpect(jsonPath("$.errors[0].field").value("rangeSnapshot"));
+
+    // 3. -1e400 inside judgmentSnapshot -> 400 validation problem.
+    String infJudgment =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {},
+          "bpm": 96,
+          "judgmentSnapshot": {"threshold": -1e400},
+          "accompanimentSnapshot": {},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(Ids.next(), va, spa, startedAt);
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infJudgment))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.errors[0].field").value("judgmentSnapshot"));
+
+    // 4. 1e400 inside accompanimentSnapshot -> 400 validation problem.
+    String infAccomp =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {},
+          "bpm": 96,
+          "judgmentSnapshot": {},
+          "accompanimentSnapshot": {"gain": 1e400},
+          "startedAt": "%s"
+        }
+        """
+            .formatted(Ids.next(), va, spa, startedAt);
+    mvc.perform(
+            post("/api/v1/users/" + member.userId() + "/practice-sessions")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(infAccomp))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.errors[0].field").value("accompanimentSnapshot"));
+
+    assertThat(sessions.findByUserId(member.userId(), PageRequest.of(0, 20)).getTotalElements())
+        .isZero();
   }
 }

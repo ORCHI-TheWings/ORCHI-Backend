@@ -261,17 +261,17 @@ public class PracticeSessionService {
     Instant rangeStart = from.atStartOfDay(zone).toInstant();
     Instant rangeEndExclusive = to.plusDays(1).atStartOfDay(zone).toInstant();
 
-    List<PracticeSession> inRange =
-        sessions.findByUserIdAndStartedAtInRange(userId, rangeStart, rangeEndExclusive);
+    List<PracticeStatRow> inRange =
+        sessions.findStatsByUserIdAndStartedAtInRange(userId, rangeStart, rangeEndExclusive);
 
     Map<LocalDate, Long> byDate = new TreeMap<>();
     long totalSeconds = 0L;
-    for (PracticeSession session : inRange) {
-      long credited = session.getCreditedSeconds();
+    for (PracticeStatRow row : inRange) {
+      long credited = row.creditedSeconds();
       if (credited <= 0L) {
         continue;
       }
-      LocalDate startDate = session.getStartedAt().atZone(zone).toLocalDate();
+      LocalDate startDate = row.startedAt().atZone(zone).toLocalDate();
       if (!startDate.isBefore(from) && !startDate.isAfter(to)) {
         byDate.merge(startDate, credited, Long::sum);
         totalSeconds += credited;

@@ -282,4 +282,51 @@ class PracticeClockPolicyTest {
     assertThat(fingerprints.forRun(sessionId, runWithNull))
         .isNotEqualTo(fingerprints.forRun(sessionId, runEmpty));
   }
+
+  @Test
+  void jacksonParsesOverflowExponent1e400AsPositiveInfinity() {
+    ObjectMapper mapper = new ObjectMapper();
+    UUID sessionId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID scorePartId = Ids.next();
+    UUID measureId = Ids.next();
+
+    String sessionJson =
+        """
+        {
+          "sessionId": "%s",
+          "versionId": "%s",
+          "scorePartId": "%s",
+          "rangeSnapshot": {"overflow": 1e400},
+          "bpm": 1e400,
+          "judgmentSnapshot": {},
+          "accompanimentSnapshot": {},
+          "startedAt": "2026-12-14T10:00:00Z"
+        }
+        """
+            .formatted(sessionId, versionId, scorePartId);
+    PracticeSessionCreateRequest parsedSession =
+        mapper.readValue(sessionJson, PracticeSessionCreateRequest.class);
+    assertThat(parsedSession.bpm()).isEqualTo(Double.POSITIVE_INFINITY);
+    assertThat(parsedSession.rangeSnapshot().get("overflow")).isEqualTo(Double.POSITIVE_INFINITY);
+
+    String feedbackJson =
+        """
+        {
+          "measureId": "%s",
+          "metricType": "PITCH",
+          "basisSnapshot": {"nested": [1e400]},
+          "observationPayload": {},
+          "judgmentStatus": "WITHIN",
+          "confidence": 1e400,
+          "analyzerVersion": "v1"
+        }
+        """
+            .formatted(measureId);
+    ComprehensiveFeedbackCreateRequest parsedFeedback =
+        mapper.readValue(feedbackJson, ComprehensiveFeedbackCreateRequest.class);
+    assertThat(parsedFeedback.confidence()).isEqualTo(Double.POSITIVE_INFINITY);
+    assertThat(((List<?>) parsedFeedback.basisSnapshot().get("nested")).get(0))
+        .isEqualTo(Double.POSITIVE_INFINITY);
+  }
 }
