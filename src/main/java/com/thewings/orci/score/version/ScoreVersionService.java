@@ -8,6 +8,7 @@ import com.thewings.orci.common.page.PageParams;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.org.access.OrgAccess;
+import com.thewings.orci.score.Readiness;
 import com.thewings.orci.score.Score;
 import com.thewings.orci.score.ScoreFile;
 import com.thewings.orci.score.ScoreFileRepository;
@@ -194,7 +195,8 @@ public class ScoreVersionService {
    * VersionLifecycleHook#onPublished}.
    *
    * @throws DomainException {@code 409 NOT_DRAFT} when the version is not a {@code DRAFT}; {@code
-   *     409 STALE_BASE_VERSION} when its {@code baseVersionId} does not match the current {@code
+   *     409 VERSION_NOT_READY} when the version's readiness is {@code RECOGNIZING}; {@code 409
+   *     STALE_BASE_VERSION} when its {@code baseVersionId} does not match the current {@code
    *     ACTIVE} version
    */
   @Transactional
@@ -204,6 +206,9 @@ public class ScoreVersionService {
     scoreAccess.requireVersionManager(callerId, version, score);
     if (!version.isDraft()) {
       throw new DomainException(ApiErrorCode.NOT_DRAFT);
+    }
+    if (readiness.readinessOf(version) == Readiness.RECOGNIZING) {
+      throw new DomainException(ApiErrorCode.VERSION_NOT_READY);
     }
     Optional<ScoreVersion> currentActive =
         versions.findByScoreIdAndVersionStatus(version.getScoreId(), VersionStatus.ACTIVE);

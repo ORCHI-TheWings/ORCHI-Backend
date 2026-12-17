@@ -368,8 +368,8 @@ class ProcessingJobIT extends IntegrationTestBase {
 
     UUID scoreId = scores.createScore(leader, part, "S");
     UUID va = versions.createFirstDraft(leader, scoreId);
-    UUID vaRecognitionJobId = jobService.submit(JobType.RECOGNITION, va, null).getId();
     versions.publish(leader, va);
+    UUID vaRecognitionJobId = jobService.submit(JobType.RECOGNITION, va, null).getId();
 
     UUID vd = versions.deriveDraft(leader, scoreId, va);
     UUID vdRecognitionJobId = jobService.submit(JobType.RECOGNITION, vd, null).getId();
@@ -446,8 +446,8 @@ class ProcessingJobIT extends IntegrationTestBase {
     UUID scoreId = scores.createScore(leader, part, "S");
 
     UUID va = versions.createFirstDraft(leader, scoreId);
-    final UUID recognitionJobId = jobService.submit(JobType.RECOGNITION, va, null).getId();
     versions.publish(leader, va); // automatically queues ACCOMPANIMENT
+    final UUID recognitionJobId = jobService.submit(JobType.RECOGNITION, va, null).getId();
     UUID pdfJobId =
         UUID.fromString(
             body(mvc.perform(
