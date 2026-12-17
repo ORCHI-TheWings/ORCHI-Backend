@@ -242,9 +242,11 @@ public class ScoreVersionService {
     if (!version.isDraft()) {
       throw new DomainException(ApiErrorCode.NOT_DRAFT);
     }
+    // Cancel active jobs before changing version status so both discard and worker-event paths
+    // serialize on the processing_job lock before touching score_version.
+    jobService.cancelActive(version.getId(), JobService.VERSION_DISCARDED);
     version.discard(clock.instant());
     versions.flush();
-    jobService.cancelActive(version.getId(), JobService.VERSION_DISCARDED);
     return toResponse(version);
   }
 

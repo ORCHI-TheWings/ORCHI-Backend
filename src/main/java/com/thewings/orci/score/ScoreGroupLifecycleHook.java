@@ -103,18 +103,25 @@ class ScoreGroupLifecycleHook implements GroupLifecycleHook {
     if (scoreIds.isEmpty()) {
       return;
     }
-    List<UUID> discardedVersionIds = new ArrayList<>();
+    List<ScoreVersion> toDiscard = new ArrayList<>();
     for (ScoreVersion version : versions.findByScoreIdIn(scoreIds)) {
       if (version.getVersionStatus() != VersionStatus.DISCARDED) {
-        version.discard(at);
-        discardedVersionIds.add(version.getId());
+        toDiscard.add(version);
       }
     }
-    versions.flush();
-    discardedVersionIds.sort(Comparator.naturalOrder());
-    for (UUID versionId : discardedVersionIds) {
-      jobService.cancelActive(versionId, JobService.VERSION_DISCARDED);
+    if (toDiscard.isEmpty()) {
+      return;
     }
+    // Cancel active jobs in ascending version ID order before changing version statuses so both
+    // discard and worker-event paths acquire locks in job -> score_version order.
+    toDiscard.sort(Comparator.comparing(ScoreVersion::getId));
+    for (ScoreVersion version : toDiscard) {
+      jobService.cancelActive(version.getId(), JobService.VERSION_DISCARDED);
+    }
+    for (ScoreVersion version : toDiscard) {
+      version.discard(at);
+    }
+    versions.flush();
   }
 
   private List<UUID> activeSubtreeGroupIds(UUID groupId) {

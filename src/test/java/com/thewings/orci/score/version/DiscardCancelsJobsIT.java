@@ -40,6 +40,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +51,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import software.amazon.awssdk.services.s3.S3Client;
 import tools.jackson.databind.JsonNode;
@@ -259,6 +264,117 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     assertThat(vhRecognitionAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
     assertThat(vhRecognitionAfter.getErrorCode()).isNull();
     assertThat(vhRecognitionAfter.getFinishedAt()).isNull();
+  }
+
+  /**
+   * F1: concurrent draft discard and worker {@code SUCCEEDED} event serialize cleanly on the job
+   * lock without deadlocking and always end in a consistent job/notation state.
+   */
+  @Test
+  void discardAndResultEventRaceSerializes() throws Exception {
+    Account leader = auth.newAccount("f1-race-leader");
+    UUID groupId = org.createOrchestra(leader, "F1-Race-G-" + Ids.next());
+
+    for (int iteration = 0; iteration < 5; iteration++) {
+      runDiscardVsSucceededEventRace(leader, groupId, iteration);
+    }
+  }
+
+  private void runDiscardVsSucceededEventRace(Account leader, UUID groupId, int iteration)
+      throws Exception {
+    UUID scoreId = scores.createScore(leader, groupId, "F1-Race-Score-" + iteration);
+    scores.createScorePart(leader, scoreId, "Part 1");
+    UUID versionId = versions.createFirstDraft(leader, scoreId);
+    UUID fileId = uploadAndRegisterPng(leader, versionId);
+
+    UUID jobId = jobService.latest(JobType.RECOGNITION, versionId).orElseThrow().getId();
+    Instant startedAt = NOW.plusSeconds(2);
+    assertThat(
+            jobService.onEvent(
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    WORKER_VERSION,
+                    startedAt,
+                    startedAt,
+                    null,
+                    null)))
+        .isEqualTo(EventResult.APPLIED);
+
+    String attemptPrefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact notation = NotationJsonFixtures.build(jobId, versionId, fileId, 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, attemptPrefix, notation);
+
+    JobEvent succeededEvent =
+        new JobEvent(
+            jobId,
+            JobType.RECOGNITION,
+            versionId,
+            1,
+            JobEventType.SUCCEEDED,
+            WORKER_VERSION,
+            startedAt,
+            startedAt.plusSeconds(30),
+            notation.toEventResult(storageProperties.bucket(), attemptPrefix),
+            null);
+
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    MockHttpServletResponse discardResponse;
+    EventResult eventResult;
+    try {
+      Future<MockHttpServletResponse> discardFuture =
+          pool.submit(
+              () -> {
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                return mvc.perform(
+                        post("/api/v1/score-versions/" + versionId + "/discard")
+                            .with(bearer(leader.accessToken())))
+                    .andReturn()
+                    .getResponse();
+              });
+      final Future<EventResult> eventFuture =
+          pool.submit(
+              () -> {
+                ready.countDown();
+                assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                return jobService.onEvent(succeededEvent);
+              });
+
+      assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+      start.countDown();
+
+      discardResponse = discardFuture.get(15, TimeUnit.SECONDS);
+      eventResult = eventFuture.get(15, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
+
+    assertThat(discardResponse.getStatus()).isEqualTo(200);
+    assertThat(scoreVersions.findById(versionId).orElseThrow().getVersionStatus())
+        .isEqualTo(VersionStatus.DISCARDED);
+
+    ProcessingJob finalJob = jobService.get(jobId);
+    long measureCount = measures.countByVersionId(versionId);
+    int elementCount = elements.findByVersionId(versionId).size();
+
+    if (finalJob.getStatus() == JobStatus.FAILED) {
+      assertThat(finalJob.getErrorCode()).isEqualTo(JobService.VERSION_DISCARDED);
+      assertThat(eventResult).isEqualTo(EventResult.IGNORED);
+      assertThat(measureCount).isZero();
+      assertThat(elementCount).isZero();
+      awaitEmptyPrefix("recognition/" + versionId + "/" + jobId + "/");
+    } else {
+      assertThat(finalJob.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+      assertThat(eventResult).isEqualTo(EventResult.APPLIED);
+      assertThat(measureCount).isEqualTo(3L);
+      assertThat(elementCount).isEqualTo(5);
+    }
   }
 
   private void awaitEmptyPrefix(String prefix) throws InterruptedException {
