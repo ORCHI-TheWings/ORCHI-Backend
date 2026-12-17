@@ -6,8 +6,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -30,24 +32,24 @@ import com.thewings.orci.support.NotationJsonFixtures;
 import com.thewings.orci.support.NotationJsonFixtures.Artifact;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
-import org.springframework.jdbc.UncategorizedSQLException;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.jdbc.datasource.ConnectionHolder;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.unit.DataSize;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -70,33 +72,33 @@ class RecognitionResultHandlerTest {
   private ScorePartRepository scoreParts;
   private MeasureRepository measures;
   private MusicElementRepository elements;
-  private JdbcTemplate jdbcTemplate;
+  private DataSource dataSource;
+  private Connection connection;
+  private PreparedStatement preparedStatement;
+  private ResultSet resultSet;
+  private Savepoint savepoint;
   private RecognitionResultHandler handler;
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     objectStore = mock(ObjectStore.class);
     objectMapper = new ObjectMapper();
     scoreVersions = mock(ScoreVersionRepository.class);
     scoreParts = mock(ScorePartRepository.class);
     measures = mock(MeasureRepository.class);
     elements = mock(MusicElementRepository.class);
-    jdbcTemplate = mock(JdbcTemplate.class);
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenReturn(Boolean.TRUE);
-    PlatformTransactionManager txManager =
-        new PlatformTransactionManager() {
-          @Override
-          public TransactionStatus getTransaction(TransactionDefinition definition) {
-            return new SimpleTransactionStatus();
-          }
-
-          @Override
-          public void commit(TransactionStatus status) {}
-
-          @Override
-          public void rollback(TransactionStatus status) {}
-        };
+    dataSource = mock(DataSource.class);
+    connection = mock(Connection.class);
+    preparedStatement = mock(PreparedStatement.class);
+    resultSet = mock(ResultSet.class);
+    savepoint = mock(Savepoint.class);
+    when(dataSource.getConnection()).thenReturn(connection);
+    when(connection.getAutoCommit()).thenReturn(false);
+    when(connection.setSavepoint()).thenReturn(savepoint);
+    when(connection.prepareStatement(anyString())).thenReturn(preparedStatement);
+    when(preparedStatement.executeQuery()).thenReturn(resultSet);
+    when(resultSet.next()).thenReturn(true);
+    when(resultSet.getBoolean(1)).thenReturn(true);
     handler =
         new RecognitionResultHandler(
             objectStore,
@@ -105,8 +107,7 @@ class RecognitionResultHandlerTest {
             scoreParts,
             measures,
             elements,
-            jdbcTemplate,
-            txManager,
+            dataSource,
             new RecognitionResultProperties(DataSize.ofMegabytes(10)),
             "orci");
   }
@@ -533,7 +534,7 @@ class RecognitionResultHandlerTest {
   }
 
   @Test
-  void rejectsNullResultRefDuplicateJsonKeysAndDatabaseJsonbRejection() {
+  void rejectsNullResultRefDuplicateJsonKeysAndDatabaseJsonbRejection() throws Exception {
     final UUID scoreId = Ids.next();
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
@@ -556,24 +557,28 @@ class RecognitionResultHandlerTest {
         NotationJsonFixtures.fromBytes(dupKeyJson.getBytes(StandardCharsets.UTF_8), base.summary());
     assertInvalidMutation(job, prefix, dupArtifact);
 
-    // 3. Database rejects serialized jsonb in REQUIRES_NEW cast check -> ResultInvalidException
+    // 3. Database rejects serialized jsonb under savepoint -> rolls back savepoint & throws
+    // ResultInvalidException
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
     when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
     when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
         .thenReturn(
             List.of(
                 new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenThrow(new DataIntegrityViolationException("ERROR: value overflows numeric format"));
+    when(preparedStatement.executeQuery())
+        .thenThrow(new SQLException("ERROR: value overflows numeric format", "22003"));
 
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
         .isInstanceOf(ResultInvalidException.class)
-        .hasCauseInstanceOf(DataIntegrityViolationException.class);
+        .hasCauseInstanceOf(SQLException.class);
+    verify(connection).setSavepoint();
+    verify(connection).rollback(savepoint);
+    verify(connection).releaseSavepoint(savepoint);
     verifyNoInteractions(measures, elements);
   }
 
   @Test
-  void propagatesTransientDbErrorsAndConvertsSqlState22DataExceptions() {
+  void propagatesTransientDbErrorsAndConvertsSqlState22DataExceptions() throws Exception {
     final UUID scoreId = Ids.next();
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
@@ -590,51 +595,101 @@ class RecognitionResultHandlerTest {
             List.of(
                 new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
 
-    // 1. Transient connection failure -> propagates unchanged (NOT ResultInvalidException)
-    CannotGetJdbcConnectionException connFailure =
-        new CannotGetJdbcConnectionException("pool exhausted");
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenThrow(connFailure);
+    // 1. Transient connection failure -> propagates CannotGetJdbcConnectionException
+    doThrow(new SQLException("pool exhausted", "08001")).when(dataSource).getConnection();
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
-        .isSameAs(connFailure);
+        .isInstanceOf(CannotGetJdbcConnectionException.class);
+    doReturn(connection).when(dataSource).getConnection();
 
-    // 2. Transient query timeout -> propagates unchanged (NOT ResultInvalidException)
-    QueryTimeoutException timeoutFailure = new QueryTimeoutException("statement timeout");
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenThrow(timeoutFailure);
+    // 2. Transient query timeout (SQLState 57014) -> propagates DataAccessException (NOT
+    // ResultInvalidException)
+    doThrow(new SQLException("canceling statement due to statement timeout", "57014"))
+        .when(preparedStatement)
+        .executeQuery();
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
-        .isSameAs(timeoutFailure);
+        .isInstanceOf(DataAccessException.class)
+        .isNotInstanceOf(ResultInvalidException.class);
 
-    // 3. Non-22 SQLState (08006 connection error) -> propagates unchanged
-    UncategorizedSQLException networkError =
-        new UncategorizedSQLException(
-            "jsonb verify", "SELECT ...", new SQLException("connection reset", "08006"));
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenThrow(networkError);
+    // 3. Non-22 SQLState (08006 connection error) -> propagates DataAccessException
+    doThrow(new SQLException("connection reset", "08006")).when(preparedStatement).executeQuery();
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
-        .isSameAs(networkError);
+        .isInstanceOf(DataAccessException.class)
+        .isNotInstanceOf(ResultInvalidException.class);
 
     // 4. SQLState 22003 (numeric value out of range) -> ResultInvalidException
-    UncategorizedSQLException numericOverflow =
-        new UncategorizedSQLException(
-            "jsonb verify", "SELECT ...", new SQLException("value overflows numeric", "22003"));
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenThrow(numericOverflow);
+    SQLException numericOverflow = new SQLException("value overflows numeric", "22003");
+    doThrow(numericOverflow).when(preparedStatement).executeQuery();
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
         .isInstanceOf(ResultInvalidException.class)
         .hasCause(numericOverflow);
 
     // 5. SQLState 22P02 (invalid text representation) -> ResultInvalidException
-    UncategorizedSQLException invalidJsonb =
-        new UncategorizedSQLException(
-            "jsonb verify", "SELECT ...", new SQLException("invalid input syntax", "22P02"));
-    when(jdbcTemplate.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
-        .thenThrow(invalidJsonb);
+    SQLException invalidJsonb = new SQLException("invalid input syntax", "22P02");
+    doThrow(invalidJsonb).when(preparedStatement).executeQuery();
     assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
         .isInstanceOf(ResultInvalidException.class)
         .hasCause(invalidJsonb);
 
+    // 6. SQLState 22003 where savepoint rollback itself fails -> propagates DataAccessException
+    doThrow(new SQLException("value overflows numeric", "22003"))
+        .when(preparedStatement)
+        .executeQuery();
+    doThrow(new SQLException("connection dead during rollback", "08006"))
+        .when(connection)
+        .rollback(savepoint);
+    assertThatThrownBy(() -> handler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult)))
+        .isInstanceOf(DataAccessException.class)
+        .isNotInstanceOf(ResultInvalidException.class);
+
     verifyNoInteractions(measures, elements);
+  }
+
+  @Test
+  void reusesTransactionBoundConnectionWithoutAcquiringSecondConnection() throws Exception {
+    final UUID scoreId = Ids.next();
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    final JobView job = runningJob(jobId, versionId, 1);
+    String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+    final Map<String, Object> validResult = base.toEventResult("orci", prefix);
+
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
+    when(scoreVersions.findScoreIdById(versionId)).thenReturn(Optional.of(scoreId));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
+        .thenReturn(
+            List.of(
+                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+
+    DataSource strictBoundDataSource = mock(DataSource.class);
+    RecognitionResultHandler boundHandler =
+        new RecognitionResultHandler(
+            objectStore,
+            objectMapper,
+            scoreVersions,
+            scoreParts,
+            measures,
+            elements,
+            strictBoundDataSource,
+            new RecognitionResultProperties(DataSize.ofMegabytes(10)),
+            "orci");
+
+    TransactionSynchronizationManager.bindResource(
+        strictBoundDataSource, new ConnectionHolder(connection));
+    try {
+      boundHandler.apply(job, new JobOutcome(prefix, "worker/1.0", validResult));
+    } finally {
+      TransactionSynchronizationManager.unbindResource(strictBoundDataSource);
+    }
+
+    // Must never call dataSource.getConnection() or close the outer transaction's connection.
+    verifyNoInteractions(strictBoundDataSource);
+    verify(connection).setSavepoint();
+    verify(connection).releaseSavepoint(savepoint);
+    verify(connection, never()).close();
+    verify(measures).saveAllAndFlush(any());
+    verify(elements).saveAllAndFlush(any());
   }
 
   @Test

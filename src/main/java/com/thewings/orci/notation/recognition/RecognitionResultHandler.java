@@ -22,7 +22,11 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -36,18 +40,18 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.UncategorizedSQLException;
+import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.jdbc.support.SQLExceptionTranslator;
+import org.springframework.jdbc.support.SQLStateSQLExceptionTranslator;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -86,8 +90,8 @@ public class RecognitionResultHandler implements JobResultHandler {
   private final ScorePartRepository scoreParts;
   private final MeasureRepository measures;
   private final MusicElementRepository elements;
-  private final JdbcTemplate jdbcTemplate;
-  private final TransactionTemplate jsonbVerifyTx;
+  private final DataSource dataSource;
+  private final SQLExceptionTranslator sqlExceptionTranslator;
   private final RecognitionResultProperties properties;
   private final String storageBucket;
 
@@ -99,8 +103,7 @@ public class RecognitionResultHandler implements JobResultHandler {
       ScorePartRepository scoreParts,
       MeasureRepository measures,
       MusicElementRepository elements,
-      JdbcTemplate jdbcTemplate,
-      PlatformTransactionManager transactionManager,
+      DataSource dataSource,
       RecognitionResultProperties properties,
       @Value("${orci.storage.bucket:orci}") String storageBucket) {
     this.objectStore = Objects.requireNonNull(objectStore, "objectStore");
@@ -115,11 +118,8 @@ public class RecognitionResultHandler implements JobResultHandler {
     this.scoreParts = Objects.requireNonNull(scoreParts, "scoreParts");
     this.measures = Objects.requireNonNull(measures, "measures");
     this.elements = Objects.requireNonNull(elements, "elements");
-    this.jdbcTemplate = Objects.requireNonNull(jdbcTemplate, "jdbcTemplate");
-    this.jsonbVerifyTx =
-        new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
-    this.jsonbVerifyTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-    this.jsonbVerifyTx.setReadOnly(true);
+    this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
+    this.sqlExceptionTranslator = new SQLStateSQLExceptionTranslator();
     this.properties = Objects.requireNonNull(properties, "properties");
     if (storageBucket == null || storageBucket.isBlank()) {
       throw new IllegalArgumentException("storageBucket must not be blank");
@@ -163,9 +163,10 @@ public class RecognitionResultHandler implements JobResultHandler {
               .formatted(parsed.parts().size(), existingParts.size()));
     }
 
-    // Structurally verify every distinct jsonb payload with PostgreSQL in a separate REQUIRES_NEW
-    // read-only transaction before any insert so a DB jsonb rejection never aborts the outer tx.
-    verifyJsonbValuesInSeparateTransaction(parsed.distinctJsonbValues());
+    // Structurally verify every distinct jsonb payload with PostgreSQL on the same transaction's
+    // connection under a JDBC savepoint so a DB jsonb rejection never aborts the outer tx or
+    // acquires a second pooled connection.
+    verifyJsonbValuesOnCurrentConnection(parsed.distinctJsonbValues());
 
     // All validation passed; persist measures and elements in file order.
     persistNotation(job.versionId(), existingParts, parsed);
@@ -452,39 +453,68 @@ public class RecognitionResultHandler implements JobResultHandler {
     return new ParsedNotation(parsedParts, List.copyOf(distinctJsonbValues));
   }
 
-  private void verifyJsonbValuesInSeparateTransaction(List<String> distinctJsonbValues) {
+  private void verifyJsonbValuesOnCurrentConnection(List<String> distinctJsonbValues) {
     if (distinctJsonbValues.isEmpty()) {
       return;
     }
+    Connection connection = DataSourceUtils.getConnection(dataSource);
+    Savepoint savepoint = null;
+    String currentSql = null;
     try {
-      jsonbVerifyTx.executeWithoutResult(
-          status -> {
-            for (int start = 0;
-                start < distinctJsonbValues.size();
-                start += JSONB_VERIFY_BATCH_SIZE) {
-              int end = Math.min(start + JSONB_VERIFY_BATCH_SIZE, distinctJsonbValues.size());
-              List<String> batch = distinctJsonbValues.subList(start, end);
-              Boolean allValid =
-                  jdbcTemplate.queryForObject(
-                      buildJsonbVerifySql(batch.size()), Boolean.class, batch.toArray());
-              if (!Boolean.TRUE.equals(allValid)) {
-                throw new ResultInvalidException("Database rejected serialized jsonb payload");
-              }
-            }
-          });
-    } catch (DataAccessException exception) {
-      if (isDatabaseDataRejection(exception)) {
-        throw new ResultInvalidException(
-            "Serialized jsonb payload rejected by database", exception);
+      if (!connection.getAutoCommit()) {
+        savepoint = connection.setSavepoint();
       }
-      throw exception;
+      for (int start = 0; start < distinctJsonbValues.size(); start += JSONB_VERIFY_BATCH_SIZE) {
+        int end = Math.min(start + JSONB_VERIFY_BATCH_SIZE, distinctJsonbValues.size());
+        List<String> batch = distinctJsonbValues.subList(start, end);
+        currentSql = buildJsonbVerifySql(batch.size());
+        try (PreparedStatement statement = connection.prepareStatement(currentSql)) {
+          for (int i = 0; i < batch.size(); i++) {
+            statement.setString(i + 1, batch.get(i));
+          }
+          try (ResultSet resultSet = statement.executeQuery()) {
+            if (!resultSet.next() || !resultSet.getBoolean(1)) {
+              if (savepoint != null) {
+                connection.releaseSavepoint(savepoint);
+              }
+              throw new ResultInvalidException("Database rejected serialized jsonb payload");
+            }
+          }
+        }
+      }
+      if (savepoint != null) {
+        connection.releaseSavepoint(savepoint);
+      }
+    } catch (SQLException sqlException) {
+      boolean rollbackSucceeded = true;
+      if (savepoint != null) {
+        try {
+          connection.rollback(savepoint);
+          connection.releaseSavepoint(savepoint);
+        } catch (SQLException rollbackException) {
+          rollbackSucceeded = false;
+          sqlException.addSuppressed(rollbackException);
+        }
+      }
+      if (rollbackSucceeded && isDatabaseDataRejection(sqlException)) {
+        throw new ResultInvalidException(
+            "Serialized jsonb payload rejected by database", sqlException);
+      }
+      throw translateSqlException(currentSql, sqlException);
+    } finally {
+      DataSourceUtils.releaseConnection(connection, dataSource);
     }
   }
 
-  private static boolean isDatabaseDataRejection(DataAccessException exception) {
-    if (exception instanceof DataIntegrityViolationException) {
-      return true;
-    }
+  private DataAccessException translateSqlException(String sql, SQLException exception) {
+    DataAccessException translated =
+        sqlExceptionTranslator.translate("jsonb verification", sql, exception);
+    return translated != null
+        ? translated
+        : new UncategorizedSQLException("jsonb verification", sql, exception);
+  }
+
+  private static boolean isDatabaseDataRejection(SQLException exception) {
     Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     Throwable current = exception;
     while (current != null && visited.add(current)) {
@@ -492,7 +522,7 @@ public class RecognitionResultHandler implements JobResultHandler {
         SQLException next = sqlException;
         while (next != null) {
           String sqlState = next.getSQLState();
-          if (sqlState != null && sqlState.startsWith("22")) {
+          if (sqlState != null && (sqlState.startsWith("22") || sqlState.startsWith("23"))) {
             return true;
           }
           next = next.getNextException();

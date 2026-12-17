@@ -2,6 +2,7 @@ package com.thewings.orci.notation.recognition;
 
 import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -22,6 +23,7 @@ import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.jobs.JobView;
 import com.thewings.orci.jobs.ProcessingJob;
+import com.thewings.orci.jobs.ResultInvalidException;
 import com.thewings.orci.notation.Measure;
 import com.thewings.orci.notation.MeasureRepository;
 import com.thewings.orci.notation.MusicElement;
@@ -36,6 +38,7 @@ import com.thewings.orci.support.NotationJsonFixtures.Artifact;
 import com.thewings.orci.support.OrgFixtures;
 import com.thewings.orci.support.ScoreFixtures;
 import com.thewings.orci.support.StorageFixtures;
+import com.zaxxer.hikari.HikariDataSource;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -47,6 +50,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +58,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import software.amazon.awssdk.services.s3.S3Client;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -81,6 +87,9 @@ class RecognitionResultIT extends IntegrationTestBase {
   @Autowired S3Client s3Client;
   @Autowired StorageProperties storageProperties;
   @Autowired JdbcTemplate jdbc;
+  @Autowired DataSource dataSource;
+  @Autowired PlatformTransactionManager txManager;
+  @Autowired RecognitionResultHandler recognitionResultHandler;
 
   private AuthFixtures auth;
   private OrgFixtures org;
@@ -749,6 +758,79 @@ class RecognitionResultIT extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.readiness").value("READ_ONLY"))
         .andExpect(jsonPath("$.uncertainElementCount").value(0));
+  }
+
+  /**
+   * F14: jsonb pre-verification runs under a JDBC savepoint on the outer transaction's single
+   * Hikari connection (never acquiring a second pooled connection), and rolling back the savepoint
+   * on a PostgreSQL jsonb rejection leaves the outer transaction healthy and committable.
+   */
+  @Test
+  void jsonbVerificationUsesSingleConnectionWithinOuterTransaction() throws Exception {
+    assertThat(dataSource).isInstanceOf(HikariDataSource.class);
+    HikariDataSource hikari = (HikariDataSource) dataSource;
+    Account leader = auth.newAccount("f14-leader");
+    String bucket = storageProperties.bucket();
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+
+    // 1. Invalid 1e-20000 payload inside an outer transaction: active Hikari connections stay 1
+    // and the outer transaction remains healthy after savepoint rollback.
+    DraftFixture bad = createRunningTwoPartDraft(leader, "F14-bad");
+    Artifact baseBad =
+        NotationJsonFixtures.twoPartStandard(bad.jobId(), bad.versionId(), bad.fileId());
+    String rawBad = new String(baseBad.bytes(), StandardCharsets.UTF_8);
+    String overflowJson = rawBad.replace("\"beats\":4", "\"beats\":4,\"tiny\":1e-20000");
+    Artifact mutatedBad =
+        NotationJsonFixtures.fromBytes(
+            overflowJson.getBytes(StandardCharsets.UTF_8), baseBad.summary());
+    String badPrefix = NotationJsonFixtures.attemptPrefix(bad.versionId(), bad.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, badPrefix, mutatedBad);
+    JobView badJobView = JobView.of(jobService.get(bad.jobId()));
+    Map<String, Object> badResult = mutatedBad.toEventResult(bucket, badPrefix);
+
+    tx.executeWithoutResult(
+        status -> {
+          // Force the outer transaction to hold its single pooled connection.
+          assertThat(measures.countByVersionId(bad.versionId())).isZero();
+          assertThat(hikari.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+
+          assertThatThrownBy(
+                  () ->
+                      recognitionResultHandler.apply(
+                          badJobView, new JobOutcome(badPrefix, WORKER_VERSION, badResult)))
+              .isInstanceOf(ResultInvalidException.class);
+
+          // Active connections never exceeded 1, and the outer tx is still usable after savepoint
+          // rollback.
+          assertThat(hikari.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+          assertThat(measures.countByVersionId(bad.versionId())).isZero();
+          assertThat(status.isRollbackOnly()).isFalse();
+        });
+
+    // 2. Valid payload inside an outer transaction: active Hikari connections stay 1 and rows
+    // persist cleanly.
+    DraftFixture good = createRunningTwoPartDraft(leader, "F14-good");
+    Artifact goodNotation =
+        NotationJsonFixtures.twoPartStandard(good.jobId(), good.versionId(), good.fileId());
+    String goodPrefix = NotationJsonFixtures.attemptPrefix(good.versionId(), good.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, goodPrefix, goodNotation);
+    JobView goodJobView = JobView.of(jobService.get(good.jobId()));
+    Map<String, Object> goodResult = goodNotation.toEventResult(bucket, goodPrefix);
+
+    tx.executeWithoutResult(
+        status -> {
+          assertThat(measures.countByVersionId(good.versionId())).isZero();
+          assertThat(hikari.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+
+          recognitionResultHandler.apply(
+              goodJobView, new JobOutcome(goodPrefix, WORKER_VERSION, goodResult));
+
+          assertThat(hikari.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+          assertThat(measures.countByVersionId(good.versionId())).isEqualTo(6L);
+        });
+
+    assertThat(measures.countByVersionId(good.versionId())).isEqualTo(6L);
+    assertThat(elements.findByVersionId(good.versionId())).hasSize(10);
   }
 
   private void assertInvalidResultFailsCleanly(
