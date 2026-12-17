@@ -1,0 +1,635 @@
+package com.thewings.orci.notation.recognition;
+
+import com.thewings.orci.common.storage.ObjectNotFoundException;
+import com.thewings.orci.common.storage.ObjectStore;
+import com.thewings.orci.common.storage.ObjectTooLargeException;
+import com.thewings.orci.jobs.JobOutcome;
+import com.thewings.orci.jobs.JobResultHandler;
+import com.thewings.orci.jobs.JobType;
+import com.thewings.orci.jobs.JobView;
+import com.thewings.orci.jobs.ResultInvalidException;
+import com.thewings.orci.notation.ElementType;
+import com.thewings.orci.notation.Measure;
+import com.thewings.orci.notation.MeasureRepository;
+import com.thewings.orci.notation.MusicElement;
+import com.thewings.orci.notation.MusicElementRepository;
+import com.thewings.orci.notation.RecognitionStatus;
+import com.thewings.orci.score.ScorePart;
+import com.thewings.orci.score.ScorePartRepository;
+import com.thewings.orci.score.ScoreVersionRepository;
+import java.math.BigInteger;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Validates and loads {@code RECOGNITION} job results from {@code notation.json} into {@link
+ * Measure} and {@link MusicElement} rows (AI integration specification sections 5.5, 6.5 and 6.6;
+ * Contracts C8, SG13, SG16, SG18).
+ *
+ * <p>Intentionally NOT annotated with {@code @Transactional}: this handler runs inside {@link
+ * com.thewings.orci.jobs.JobService}'s completion transaction and throws {@link
+ * ResultInvalidException} before writing any rows so the caller can commit {@code FAILED} ({@code
+ * result_invalid}) in the same transaction.
+ */
+@Component
+public class RecognitionResultHandler implements JobResultHandler {
+
+  private static final Logger LOG = LoggerFactory.getLogger(RecognitionResultHandler.class);
+
+  private static final int EXPECTED_SCHEMA_VERSION = 2;
+  private static final int SHA256_HEX_LENGTH = 64;
+  private static final String USER_KEY_PREFIX = "usr-";
+  private static final String NOTATION_FILENAME = "notation.json";
+
+  private final ObjectStore objectStore;
+  private final ObjectMapper objectMapper;
+  private final ScoreVersionRepository scoreVersions;
+  private final ScorePartRepository scoreParts;
+  private final MeasureRepository measures;
+  private final MusicElementRepository elements;
+  private final RecognitionResultProperties properties;
+
+  /** Creates a recognition result handler backed by object storage and notation repositories. */
+  public RecognitionResultHandler(
+      ObjectStore objectStore,
+      ObjectMapper objectMapper,
+      ScoreVersionRepository scoreVersions,
+      ScorePartRepository scoreParts,
+      MeasureRepository measures,
+      MusicElementRepository elements,
+      RecognitionResultProperties properties) {
+    this.objectStore = Objects.requireNonNull(objectStore, "objectStore");
+    this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
+    this.scoreVersions = Objects.requireNonNull(scoreVersions, "scoreVersions");
+    this.scoreParts = Objects.requireNonNull(scoreParts, "scoreParts");
+    this.measures = Objects.requireNonNull(measures, "measures");
+    this.elements = Objects.requireNonNull(elements, "elements");
+    this.properties = Objects.requireNonNull(properties, "properties");
+  }
+
+  @Override
+  public JobType handles() {
+    return JobType.RECOGNITION;
+  }
+
+  @Override
+  public void apply(JobView job, JobOutcome outcome) {
+    Objects.requireNonNull(job, "job");
+    Objects.requireNonNull(outcome, "outcome");
+
+    if (job.attempt() < 1) {
+      throw new ResultInvalidException("Recognition job attempt must be >= 1: " + job.attempt());
+    }
+    String expectedPrefix = attemptPrefix(job.versionId(), job.jobId(), job.attempt());
+    if (outcome.resultRef() != null && !expectedPrefix.equals(outcome.resultRef())) {
+      throw new ResultInvalidException(
+          "Outcome resultRef '%s' does not match attempt prefix '%s'"
+              .formatted(outcome.resultRef(), expectedPrefix));
+    }
+
+    EventMetadata metadata = parseEventMetadata(outcome.result(), expectedPrefix);
+    byte[] rawBytes = readAndVerifyNotationBytes(metadata.notation());
+    ParsedNotation parsed = parseAndValidateNotation(rawBytes, job, metadata.summary());
+
+    UUID scoreId =
+        scoreVersions
+            .findScoreIdById(job.versionId())
+            .orElseThrow(
+                () -> new ResultInvalidException("ScoreVersion not found: " + job.versionId()));
+    List<ScorePart> existingParts = scoreParts.findByScoreIdOrderByIdAsc(scoreId);
+    if (existingParts.size() != parsed.parts().size()) {
+      throw new ResultInvalidException(
+          "Recognized part count %d does not match score part count %d"
+              .formatted(parsed.parts().size(), existingParts.size()));
+    }
+
+    // All validation passed; persist measures and elements in file order.
+    persistNotation(job.versionId(), existingParts, parsed);
+
+    // Delete failed prior attempt prefixes after transaction commit (SG16).
+    List<String> failedPrefixes = new ArrayList<>();
+    for (int attempt = 1; attempt < job.attempt(); attempt++) {
+      failedPrefixes.add(attemptPrefix(job.versionId(), job.jobId(), attempt));
+    }
+    scheduleCleanupAfterCommit(failedPrefixes);
+  }
+
+  @Override
+  public void onFailed(JobView job, String errorCode) {
+    Objects.requireNonNull(job, "job");
+    List<String> allPrefixes = new ArrayList<>();
+    for (int attempt = 1; attempt <= job.attempt(); attempt++) {
+      allPrefixes.add(attemptPrefix(job.versionId(), job.jobId(), attempt));
+    }
+    scheduleCleanupAfterCommit(allPrefixes);
+  }
+
+  private EventMetadata parseEventMetadata(Map<String, Object> result, String expectedPrefix) {
+    if (result == null || result.isEmpty()) {
+      throw new ResultInvalidException("Recognition event result is missing");
+    }
+    Map<?, ?> notationMap = requireMap(result.get("notation"), "result.notation");
+    String key = requireNonBlankString(notationMap.get("key"), "result.notation.key");
+    String expectedKey = expectedPrefix + NOTATION_FILENAME;
+    if (!expectedKey.equals(key)) {
+      throw new ResultInvalidException(
+          "result.notation.key '%s' does not match expected '%s'".formatted(key, expectedKey));
+    }
+    long byteSize = requireNonNegativeLong(notationMap.get("byteSize"), "result.notation.byteSize");
+    String sha256 = requireSha256Hex(notationMap.get("sha256"), "result.notation.sha256");
+
+    Map<?, ?> summaryMap = requireMap(result.get("summary"), "result.summary");
+    int partCount = requireNonNegativeInt(summaryMap.get("partCount"), "result.summary.partCount");
+    int measureCount =
+        requireNonNegativeInt(summaryMap.get("measureCount"), "result.summary.measureCount");
+    int elementCount =
+        requireNonNegativeInt(summaryMap.get("elementCount"), "result.summary.elementCount");
+    int uncertainElementCount =
+        requireNonNegativeInt(
+            summaryMap.get("uncertainElementCount"), "result.summary.uncertainElementCount");
+
+    return new EventMetadata(
+        new NotationRef(key, byteSize, sha256),
+        new SummaryCounts(partCount, measureCount, elementCount, uncertainElementCount));
+  }
+
+  private byte[] readAndVerifyNotationBytes(NotationRef ref) {
+    long maxBytes = properties.maxBytes();
+    if (ref.byteSize() > maxBytes) {
+      throw new ResultInvalidException(
+          "Reported notation.json byteSize %d exceeds limit %d"
+              .formatted(ref.byteSize(), maxBytes));
+    }
+    byte[] bytes;
+    try {
+      bytes = objectStore.read(ref.key(), maxBytes);
+    } catch (ObjectNotFoundException exception) {
+      throw new ResultInvalidException("notation.json not found: " + ref.key(), exception);
+    } catch (ObjectTooLargeException exception) {
+      throw new ResultInvalidException(
+          "notation.json exceeds maximum allowed size of " + maxBytes + " bytes", exception);
+    }
+
+    if ((long) bytes.length != ref.byteSize()) {
+      throw new ResultInvalidException(
+          "notation.json byteSize mismatch: expected %d, actual %d"
+              .formatted(ref.byteSize(), bytes.length));
+    }
+    String actualSha256 = sha256Hex(bytes);
+    if (!actualSha256.equalsIgnoreCase(ref.sha256())) {
+      throw new ResultInvalidException(
+          "notation.json sha256 mismatch: expected %s, actual %s"
+              .formatted(ref.sha256(), actualSha256));
+    }
+    return bytes;
+  }
+
+  private ParsedNotation parseAndValidateNotation(
+      byte[] rawBytes, JobView job, SummaryCounts expectedSummary) {
+    JsonNode root;
+    try {
+      root = objectMapper.readTree(rawBytes);
+    } catch (JacksonException exception) {
+      throw new ResultInvalidException("notation.json is not valid JSON", exception);
+    }
+    if (root == null || !root.isObject()) {
+      throw new ResultInvalidException("notation.json root must be a JSON object");
+    }
+
+    int schemaVersion = requireJsonInt(root, "schemaVersion");
+    if (schemaVersion != EXPECTED_SCHEMA_VERSION) {
+      throw new ResultInvalidException("Unsupported notation schemaVersion: " + schemaVersion);
+    }
+
+    UUID fileJobId = requireJsonUuid(root, "jobId");
+    if (!fileJobId.equals(job.jobId())) {
+      throw new ResultInvalidException(
+          "notation.json jobId %s does not match job %s".formatted(fileJobId, job.jobId()));
+    }
+    UUID fileVersionId = requireJsonUuid(root, "versionId");
+    if (!fileVersionId.equals(job.versionId())) {
+      throw new ResultInvalidException(
+          "notation.json versionId %s does not match job version %s"
+              .formatted(fileVersionId, job.versionId()));
+    }
+
+    JsonNode pagesNode = root.get("pages");
+    if (pagesNode == null || !pagesNode.isArray()) {
+      throw new ResultInvalidException("notation.json pages must be an array");
+    }
+    for (JsonNode page : pagesNode) {
+      if (page == null || !page.isObject()) {
+        throw new ResultInvalidException("notation.json pages[] entries must be objects");
+      }
+    }
+
+    JsonNode partsNode = root.get("parts");
+    if (partsNode == null || !partsNode.isArray() || partsNode.isEmpty()) {
+      throw new ResultInvalidException("notation.json parts must be a non-empty array");
+    }
+
+    List<ParsedPart> parsedParts = new ArrayList<>(partsNode.size());
+    Set<String> seenElementKeys = new HashSet<>();
+    int totalMeasures = 0;
+    int totalElements = 0;
+    int totalUncertainElements = 0;
+
+    for (int partOrdinal = 0; partOrdinal < partsNode.size(); partOrdinal++) {
+      JsonNode partNode = partsNode.get(partOrdinal);
+      if (partNode == null || !partNode.isObject()) {
+        throw new ResultInvalidException(
+            "notation.json parts[%d] must be an object".formatted(partOrdinal));
+      }
+      int partIndex = requireJsonInt(partNode, "partIndex");
+      if (partIndex != partOrdinal) {
+        throw new ResultInvalidException(
+            "notation.json parts[%d].partIndex expected %d but was %d"
+                .formatted(partOrdinal, partOrdinal, partIndex));
+      }
+
+      JsonNode measuresNode = partNode.get("measures");
+      if (measuresNode == null || !measuresNode.isArray()) {
+        throw new ResultInvalidException(
+            "notation.json parts[%d].measures must be an array".formatted(partOrdinal));
+      }
+
+      Set<String> seenMeasureKeys = new HashSet<>();
+      List<ParsedMeasure> parsedMeasures = new ArrayList<>(measuresNode.size());
+
+      for (int measureOrdinal = 0; measureOrdinal < measuresNode.size(); measureOrdinal++) {
+        JsonNode measureNode = measuresNode.get(measureOrdinal);
+        if (measureNode == null || !measureNode.isObject()) {
+          throw new ResultInvalidException(
+              "notation.json parts[%d].measures[%d] must be an object"
+                  .formatted(partOrdinal, measureOrdinal));
+        }
+
+        String measureStableKey = requireJsonNonBlankString(measureNode, "stableKey");
+        if (measureStableKey.startsWith(USER_KEY_PREFIX)) {
+          throw new ResultInvalidException(
+              "Measure stableKey must not start with '%s': %s"
+                  .formatted(USER_KEY_PREFIX, measureStableKey));
+        }
+        if (!seenMeasureKeys.add(measureStableKey)) {
+          throw new ResultInvalidException(
+              "Duplicate measure stableKey '%s' in part %d"
+                  .formatted(measureStableKey, partOrdinal));
+        }
+
+        final String displayNumber = requireJsonNonBlankString(measureNode, "displayNumber");
+        int playOrder = requireJsonInt(measureNode, "playOrder");
+        if (playOrder < 1) {
+          throw new ResultInvalidException(
+              "Measure playOrder must be >= 1 for '%s': %d".formatted(measureStableKey, playOrder));
+        }
+        requireJsonObject(measureNode, "sourcePosition");
+
+        JsonNode elementsNode = measureNode.get("elements");
+        if (elementsNode == null || !elementsNode.isArray()) {
+          throw new ResultInvalidException(
+              "Measure '%s' elements must be an array".formatted(measureStableKey));
+        }
+
+        List<ParsedElement> parsedElements = new ArrayList<>(elementsNode.size());
+        for (int elementOrdinal = 0; elementOrdinal < elementsNode.size(); elementOrdinal++) {
+          JsonNode elementNode = elementsNode.get(elementOrdinal);
+          if (elementNode == null || !elementNode.isObject()) {
+            throw new ResultInvalidException(
+                "Measure '%s' elements[%d] must be an object"
+                    .formatted(measureStableKey, elementOrdinal));
+          }
+
+          String elementStableKey = requireJsonNonBlankString(elementNode, "stableKey");
+          if (elementStableKey.startsWith(USER_KEY_PREFIX)) {
+            throw new ResultInvalidException(
+                "Element stableKey must not start with '%s': %s"
+                    .formatted(USER_KEY_PREFIX, elementStableKey));
+          }
+          if (!seenElementKeys.add(elementStableKey)) {
+            throw new ResultInvalidException(
+                "Duplicate element stableKey '%s' in version %s"
+                    .formatted(elementStableKey, job.versionId()));
+          }
+
+          ElementType elementType = parseElementType(elementNode);
+          double beatOffset = requireJsonNonNegativeDouble(elementNode, "beatOffset");
+          double duration = requireJsonNonNegativeDouble(elementNode, "duration");
+          JsonNode valuePayloadNode = requireJsonObject(elementNode, "valuePayload");
+          JsonNode sourcePositionNode = requireJsonObject(elementNode, "sourcePosition");
+          RecognitionStatus recognitionStatus = parseRecognitionStatus(elementNode);
+          validateOptionalConfidence(elementNode);
+
+          String valuePayloadJson = serializeJsonObject(valuePayloadNode, "valuePayload");
+          String sourcePositionJson = serializeJsonObject(sourcePositionNode, "sourcePosition");
+
+          parsedElements.add(
+              new ParsedElement(
+                  elementStableKey,
+                  elementType,
+                  beatOffset,
+                  duration,
+                  valuePayloadJson,
+                  sourcePositionJson,
+                  recognitionStatus));
+          totalElements++;
+          if (recognitionStatus == RecognitionStatus.UNCERTAIN) {
+            totalUncertainElements++;
+          }
+        }
+
+        parsedMeasures.add(
+            new ParsedMeasure(measureStableKey, displayNumber, playOrder, parsedElements));
+        totalMeasures++;
+      }
+
+      parsedParts.add(new ParsedPart(partIndex, parsedMeasures));
+    }
+
+    if (parsedParts.size() != expectedSummary.partCount()
+        || totalMeasures != expectedSummary.measureCount()
+        || totalElements != expectedSummary.elementCount()
+        || totalUncertainElements != expectedSummary.uncertainElementCount()) {
+      throw new ResultInvalidException(
+          "notation.json summary mismatch: expected (parts=%d, measures=%d, elements=%d,"
+              + " uncertain=%d), actual (parts=%d, measures=%d, elements=%d, uncertain=%d)"
+                  .formatted(
+                      expectedSummary.partCount(),
+                      expectedSummary.measureCount(),
+                      expectedSummary.elementCount(),
+                      expectedSummary.uncertainElementCount(),
+                      parsedParts.size(),
+                      totalMeasures,
+                      totalElements,
+                      totalUncertainElements));
+    }
+
+    return new ParsedNotation(parsedParts);
+  }
+
+  private void persistNotation(
+      UUID versionId, List<ScorePart> existingParts, ParsedNotation parsed) {
+    List<Measure> measureEntities = new ArrayList<>();
+    List<MusicElement> elementEntities = new ArrayList<>();
+
+    for (ParsedPart part : parsed.parts()) {
+      UUID scorePartId = existingParts.get(part.partIndex()).getId();
+      for (ParsedMeasure parsedMeasure : part.measures()) {
+        Measure measure =
+            new Measure(
+                versionId,
+                scorePartId,
+                parsedMeasure.stableKey(),
+                parsedMeasure.displayNumber(),
+                parsedMeasure.playOrder());
+        measureEntities.add(measure);
+
+        for (ParsedElement parsedElement : parsedMeasure.elements()) {
+          elementEntities.add(
+              new MusicElement(
+                  measure.getId(),
+                  parsedElement.stableKey(),
+                  parsedElement.elementType(),
+                  parsedElement.beatOffset(),
+                  parsedElement.duration(),
+                  parsedElement.valuePayloadJson(),
+                  parsedElement.sourcePositionJson(),
+                  parsedElement.recognitionStatus()));
+        }
+      }
+    }
+
+    measures.saveAllAndFlush(measureEntities);
+    elements.saveAllAndFlush(elementEntities);
+  }
+
+  private void scheduleCleanupAfterCommit(List<String> prefixes) {
+    if (prefixes.isEmpty()) {
+      return;
+    }
+    List<String> toDelete = List.copyOf(prefixes);
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              deletePrefixesBestEffort(toDelete);
+            }
+          });
+    } else {
+      deletePrefixesBestEffort(toDelete);
+    }
+  }
+
+  private void deletePrefixesBestEffort(List<String> prefixes) {
+    for (String prefix : prefixes) {
+      try {
+        objectStore.deletePrefix(prefix);
+      } catch (RuntimeException exception) {
+        LOG.warn("Failed to delete recognition attempt prefix {}", prefix, exception);
+      }
+    }
+  }
+
+  private String serializeJsonObject(JsonNode node, String fieldName) {
+    try {
+      return objectMapper.writeValueAsString(node);
+    } catch (JacksonException exception) {
+      throw new ResultInvalidException("Failed to serialize " + fieldName, exception);
+    }
+  }
+
+  private static String attemptPrefix(UUID versionId, UUID jobId, int attempt) {
+    return "recognition/" + versionId + "/" + jobId + "/" + attempt + "/";
+  }
+
+  private static Map<?, ?> requireMap(Object value, String field) {
+    if (value instanceof Map<?, ?> map) {
+      return map;
+    }
+    throw new ResultInvalidException(field + " must be an object");
+  }
+
+  private static String requireNonBlankString(Object value, String field) {
+    if (value instanceof String text && !text.isBlank()) {
+      return text;
+    }
+    throw new ResultInvalidException(field + " must be a non-blank string");
+  }
+
+  private static String requireSha256Hex(Object value, String field) {
+    String text = requireNonBlankString(value, field);
+    if (text.length() != SHA256_HEX_LENGTH) {
+      throw new ResultInvalidException(field + " must be a 64-character hex string");
+    }
+    for (int i = 0; i < text.length(); i++) {
+      char ch = text.charAt(i);
+      boolean hex =
+          (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+      if (!hex) {
+        throw new ResultInvalidException(field + " must contain only hexadecimal characters");
+      }
+    }
+    return text;
+  }
+
+  private static long requireNonNegativeLong(Object value, String field) {
+    long parsed;
+    if (value instanceof Integer
+        || value instanceof Long
+        || value instanceof Short
+        || value instanceof Byte) {
+      parsed = ((Number) value).longValue();
+    } else if (value instanceof BigInteger bigInt) {
+      try {
+        parsed = bigInt.longValueExact();
+      } catch (ArithmeticException exception) {
+        throw new ResultInvalidException(field + " out of long range", exception);
+      }
+    } else {
+      throw new ResultInvalidException(field + " must be an integer");
+    }
+    if (parsed < 0L) {
+      throw new ResultInvalidException(field + " must be >= 0");
+    }
+    return parsed;
+  }
+
+  private static int requireNonNegativeInt(Object value, String field) {
+    long parsed = requireNonNegativeLong(value, field);
+    if (parsed > Integer.MAX_VALUE) {
+      throw new ResultInvalidException(field + " out of int range");
+    }
+    return (int) parsed;
+  }
+
+  private static int requireJsonInt(JsonNode parent, String field) {
+    JsonNode node = parent.get(field);
+    if (node == null || !node.isIntegralNumber() || !node.canConvertToInt()) {
+      throw new ResultInvalidException(field + " must be an integer");
+    }
+    return node.intValue();
+  }
+
+  private static double requireJsonNonNegativeDouble(JsonNode parent, String field) {
+    JsonNode node = parent.get(field);
+    if (node == null || !node.isNumber()) {
+      throw new ResultInvalidException(field + " must be a number");
+    }
+    double value = node.doubleValue();
+    if (!Double.isFinite(value) || value < 0.0) {
+      throw new ResultInvalidException(field + " must be a finite number >= 0");
+    }
+    return value;
+  }
+
+  private static String requireJsonNonBlankString(JsonNode parent, String field) {
+    JsonNode node = parent.get(field);
+    if (node == null || !node.isString()) {
+      throw new ResultInvalidException(field + " must be a string");
+    }
+    String text = node.asString();
+    if (text.isBlank()) {
+      throw new ResultInvalidException(field + " must not be blank");
+    }
+    return text;
+  }
+
+  private static UUID requireJsonUuid(JsonNode parent, String field) {
+    String text = requireJsonNonBlankString(parent, field);
+    try {
+      return UUID.fromString(text);
+    } catch (IllegalArgumentException exception) {
+      throw new ResultInvalidException(field + " must be a valid UUID: " + text, exception);
+    }
+  }
+
+  private static JsonNode requireJsonObject(JsonNode parent, String field) {
+    JsonNode node = parent.get(field);
+    if (node == null || !node.isObject()) {
+      throw new ResultInvalidException(field + " must be a JSON object");
+    }
+    return node;
+  }
+
+  private static ElementType parseElementType(JsonNode elementNode) {
+    String raw = requireJsonNonBlankString(elementNode, "elementType");
+    try {
+      return ElementType.valueOf(raw);
+    } catch (IllegalArgumentException exception) {
+      throw new ResultInvalidException("Unsupported elementType: " + raw, exception);
+    }
+  }
+
+  private static RecognitionStatus parseRecognitionStatus(JsonNode elementNode) {
+    String raw = requireJsonNonBlankString(elementNode, "recognitionStatus");
+    return switch (raw) {
+      case "RECOGNIZED" -> RecognitionStatus.RECOGNIZED;
+      case "UNCERTAIN" -> RecognitionStatus.UNCERTAIN;
+      default ->
+          throw new ResultInvalidException(
+              "Worker recognitionStatus must be RECOGNIZED or UNCERTAIN, got: " + raw);
+    };
+  }
+
+  private static void validateOptionalConfidence(JsonNode elementNode) {
+    JsonNode confidence = elementNode.get("confidence");
+    if (confidence == null || confidence.isNull()) {
+      return;
+    }
+    if (!confidence.isNumber()) {
+      throw new ResultInvalidException("confidence must be a number or null");
+    }
+    double value = confidence.doubleValue();
+    if (!Double.isFinite(value) || value < 0.0 || value > 1.0) {
+      throw new ResultInvalidException("confidence must be between 0 and 1: " + value);
+    }
+  }
+
+  private static String sha256Hex(byte[] bytes) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(digest.digest(bytes));
+    } catch (NoSuchAlgorithmException exception) {
+      throw new IllegalStateException("SHA-256 algorithm unavailable", exception);
+    }
+  }
+
+  private record EventMetadata(NotationRef notation, SummaryCounts summary) {}
+
+  private record NotationRef(String key, long byteSize, String sha256) {}
+
+  private record SummaryCounts(
+      int partCount, int measureCount, int elementCount, int uncertainElementCount) {}
+
+  private record ParsedNotation(List<ParsedPart> parts) {}
+
+  private record ParsedPart(int partIndex, List<ParsedMeasure> measures) {}
+
+  private record ParsedMeasure(
+      String stableKey, String displayNumber, int playOrder, List<ParsedElement> elements) {}
+
+  private record ParsedElement(
+      String stableKey,
+      ElementType elementType,
+      double beatOffset,
+      double duration,
+      String valuePayloadJson,
+      String sourcePositionJson,
+      RecognitionStatus recognitionStatus) {}
+}

@@ -213,24 +213,28 @@ class JobServiceIT extends IntegrationTestBase {
     }
   }
 
-  static final class RecordingRecognitionHandler implements JobResultHandler {
+  static final class RecordingRecognitionHandler {
 
     private final List<UUID> appliedJobIds = new CopyOnWriteArrayList<>();
     private final List<UUID> failedJobIds = new CopyOnWriteArrayList<>();
 
-    @Override
-    public JobType handles() {
-      return JobType.RECOGNITION;
-    }
+    JobResultHandler asHandler() {
+      return new JobResultHandler() {
+        @Override
+        public JobType handles() {
+          return JobType.RECOGNITION;
+        }
 
-    @Override
-    public void apply(JobView job, JobOutcome outcome) {
-      appliedJobIds.add(job.jobId());
-    }
+        @Override
+        public void apply(JobView job, JobOutcome outcome) {
+          appliedJobIds.add(job.jobId());
+        }
 
-    @Override
-    public void onFailed(JobView job, String errorCode) {
-      failedJobIds.add(job.jobId());
+        @Override
+        public void onFailed(JobView job, String errorCode) {
+          failedJobIds.add(job.jobId());
+        }
+      };
     }
 
     List<UUID> appliedJobIds() {
@@ -272,7 +276,7 @@ class JobServiceIT extends IntegrationTestBase {
         Clock clock,
         PlatformTransactionManager txManager) {
       return new JobService(
-          jobs, outbox, dispatcher, List.of(handler), properties, clock, txManager);
+          jobs, outbox, dispatcher, List.of(handler.asHandler()), properties, clock, txManager);
     }
   }
 }
