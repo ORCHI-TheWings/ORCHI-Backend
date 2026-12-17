@@ -1,6 +1,6 @@
 # ORCI Backend
 
-합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.0(`docs/architecture/orci-service-design/api-spec.md`)을 `/api/v1` 아래에 구현하고 있습니다. 지금은 도메인 스키마(Entity 19개와 Flyway 마이그레이션)와 인증·사용자 연산 9개가 들어 있습니다.
+합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.0(`docs/architecture/orci-service-design/api-spec.md`)의 82개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
 
 ## 기술 스택
 
@@ -66,24 +66,20 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 
 ## 엔드포인트
 
-경로는 모두 `/api/v1`로 시작합니다. 요청·응답 형식과 권한은 명세(`docs/architecture/orci-service-design/openapi.yaml`)가 기준이고, 컨트롤러 메서드 이름이 명세의 `operationId`입니다.
+경로는 모두 `/api/v1`로 시작합니다. 요청·응답 형식과 권한은 명세(`docs/architecture/orci-service-design/openapi.yaml`, 스냅샷 `src/test/resources/contract/openapi.yaml`)가 기준이고, 컨트롤러 메서드 이름이 명세의 `operationId`입니다. 실행 중인 서버의 `/v3/api-docs`·`/swagger-ui.html`에서 전체 82개 연산과 스키마를 확인할 수 있습니다.
 
-| Method | Path | operationId | 권한 | 응답 |
-| --- | --- | --- | --- | --- |
-| POST | `/api/v1/auth/login` | `login` | 공개 | `200` 토큰 쌍. 틀리면 `401 INVALID_CREDENTIALS`(이메일·비밀번호 중 무엇이 틀렸는지 구분하지 않음) |
-| POST | `/api/v1/auth/refresh` | `refreshToken` | 공개 | `200` 새 토큰 쌍, 보낸 refresh 토큰은 폐기. 폐기·만료·모르는 토큰은 `401 INVALID_REFRESH_TOKEN` |
-| POST | `/api/v1/auth/logout` | `logout` | 로그인 | `204`. 본인 refresh 토큰만 폐기하고, 남의 토큰이나 모르는 값은 아무 일 없이 `204` |
-| GET | `/api/v1/users?email=&page=&size=` | `listUsers` | 활성 LEADER 소속 | `200` 이메일 완전 일치 검색(`UserSummaryPage`). LEADER가 아니면 `403`. 소속 기능이 들어오기 전까지는 항상 `403` |
-| POST | `/api/v1/users` | `createUser` | 공개 | `201` + `Location: /api/v1/users/{userId}`. 이메일 중복은 `409 EMAIL_ALREADY_REGISTERED` |
-| GET | `/api/v1/users/{userId}` | `getUser` | 로그인 | `200`. 본인이면 `User`, 남이면 `userId`·`displayName`만 |
-| PATCH | `/api/v1/users/{userId}` | `updateUser` | 본인 | `200`. `displayName`·`timezone` 중 보낸 것만 바뀝니다 |
-| POST | `/api/v1/users/{userId}/withdraw` | `withdrawUser` | 본인 | `200`. 이메일·비밀번호를 비우고 표시 이름을 "탈퇴한 사용자"로 바꾸며 refresh 토큰을 모두 폐기합니다 |
-| POST | `/api/v1/users/{userId}/change-password` | `changePassword` | 본인 | `200` 새 토큰 쌍, 이전 refresh 토큰은 모두 폐기. 현재 비밀번호가 틀리면 `401 INVALID_CREDENTIALS` |
-| GET | `/v3/api-docs/**`, `/swagger-ui/**`, `/swagger-ui.html` | — | 공개 | API 문서 |
-| GET | `/actuator/health` | — | 공개 | `status`가 `UP` |
+| 영역 | 주요 경로 | 설명 |
+| --- | --- | --- |
+| 인증 · 계정 | `/api/v1/auth/*`, `/api/v1/users/**` | 로그인, 토큰 갱신·로그아웃, 회원 가입·조회·수정·비밀번호 변경·탈퇴 |
+| 조직 · 공지 | `/api/v1/part-groups/**`, `/api/v1/memberships/**`, `/api/v1/announcements/**` | 악단·하위 그룹 트리, 구성원 추가·이동·제외·탈퇴·LEADER 지정, 그룹 삭제, 공지 조회·작성·삭제 |
+| 악보 · 파트 · 버전 · 파일 | `/api/v1/instruments`, `/api/v1/scores/**`, `/api/v1/score-parts/**`, `/api/v1/score-versions/**`, `/api/v1/score-files/**` | 악기 목록, 악보·파트 CRUD, 초안 생성·파생·배포·폐기, presigned URL 업로드·파일 등록·다운로드 |
+| 마디 · 요소 · 필기 · 반주 | `/api/v1/measures/**`, `/api/v1/music-elements/**`, `/api/v1/annotations/**`, `/api/v1/accompaniment-parts/**` | 인식된 마디·요소 조회·제외·정정·기호 추가/삭제, `SHARED`/`PRIVATE` 필기, 반주 파트 조회 |
+| 비동기 작업 | `/api/v1/score-versions/{versionId}/processing-jobs`, `/api/v1/processing-jobs/{jobId}` | 인식·반주·PDF 내보내기 작업 조회, `PDF_EXPORT` 요청·재사용·다운로드 URL |
+| 연습 · 결과 · 통계 | `/api/v1/users/{userId}/practice-sessions`, `/api/v1/practice-sessions/**`, `/api/v1/practice-runs/**`, `/api/v1/users/{userId}/practice-stats/**` | 세션 시작·종료·삭제, 회차·피드백 저장, 리포트, 일일·전체 기간 연습시간 통계 |
+| 문서 · 헬스 | `/v3/api-docs/**`, `/swagger-ui/**`, `/swagger-ui.html`, `/actuator/health` | 공개 OpenAPI 문서 및 상태 확인 |
 
 - 토큰 쌍은 `{accessToken, accessTokenExpiresAt, refreshToken}`입니다. 보호된 요청은 `Authorization: Bearer <accessToken>`을 보냅니다. 토큰이 없거나 틀리거나 만료되면 `401`, 탈퇴한 계정의 토큰이면 `401` + `code: ACCOUNT_WITHDRAWN`입니다.
-- 권한이 "본인"인 연산에서 `{userId}`가 요청자가 아니면 `403`, 그런 사용자가 없으면 `404`입니다.
+- 대상이 열람 범위 밖이거나 없으면 `404`, 열람할 수 있지만 권한이 없으면 `403`입니다(항상 `404`가 `403`보다 우선). 권한이 `SELF`인 `/users/{userId}/...` 연산에서 `{userId}`가 존재하지만 요청자가 아니면 `403`, 존재하지 않으면 `404`입니다.
 - 오류 본문은 `application/problem+json`입니다. 도메인 거부는 `type: https://orci.app/problems/<code를 kebab-case로>`와 확장 필드 `code`를 갖고, 검증 실패(`400`)는 `errors: [{field, message}]`를 갖습니다. 전체 `code` 목록은 `common/error/ApiErrorCode`에 있습니다.
 - 요청 본문의 시각은 offset이 있는 ISO 8601(`2026-11-05T18:00:00+09:00`)이어야 하고, 없으면 `400`입니다. 응답 시각은 UTC(`...Z`)입니다.
 - 페이지 목록의 쿼리는 `page`(0부터, 기본 0, 최대 21474836)와 `size`(1~100, 기본 20)입니다. 범위를 벗어나거나 숫자가 아니면 `400`이고 `errors`에 그 파라미터가 들어갑니다. `size` 상한은 명세에 없어 이 프로젝트가 정했습니다.
@@ -131,6 +127,14 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `ORCI_AI_WATCHDOG_INTERVAL` | `orci.ai.watchdog-interval` | `1m` | 작업 감시 스케줄러(`sweep`) 주기 |
 | `ORCI_AI_EVENT_WAIT` | `orci.ai.event-wait` | `20s` | 이벤트 큐 긴 폴링 대기 시간 (SQS 최대 `20s`) |
 | `ORCI_AI_NOTATION_MAX_BYTES` | `orci.ai.notation-max-bytes` | `10MB` | `notation.json` 읽기 상한 |
+| (`ORCI_PRACTICE_FUTURE_TOLERANCE`) | `orci.practice.future-tolerance` | `5m` | 연습 세션·회차 요청 시각의 미래 허용 오차 |
+| (`ORCI_PRACTICE_STALE_AFTER`) | `orci.practice.stale-after` | `12h` | `IN_PROGRESS` 세션을 방치로 판정해 `ABORTED`로 닫기까지의 경과 시간 |
+| (`ORCI_RETENTION_PERIOD`) | `orci.retention.period` | `14d` | 폐기·대체·탈퇴 데이터 하드 삭제까지의 보관 기간 |
+| (`ORCI_OPS_SCHEDULING_ENABLED`) | `orci.ops.scheduling-enabled` | `true` | 운영 백그라운드 스케줄러(방치 세션 정리·보관 삭제) 활성화 여부 |
+| (`ORCI_OPS_STALE_SESSION_INITIAL_DELAY`) | `orci.ops.stale-session-initial-delay` | `1m` | 기동 후 방치 세션 정리 첫 실행까지의 초기 지연 |
+| (`ORCI_OPS_STALE_SESSION_INTERVAL`) | `orci.ops.stale-session-interval` | `10m` | 방치 세션 정리 스케줄러 실행 주기 |
+| (`ORCI_OPS_RETENTION_INITIAL_DELAY`) | `orci.ops.retention-initial-delay` | `5m` | 기동 후 보관 삭제 첫 실행까지의 초기 지연 |
+| (`ORCI_OPS_RETENTION_INTERVAL`) | `orci.ops.retention-interval` | `24h` | 보관 삭제 스케줄러 실행 주기 |
 
 예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간과 AI 연동 값은 필요할 때 `.env`에 더합니다.
 
@@ -191,6 +195,31 @@ docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
 }
 ```
 
+## 운영 스케줄러 (방치 세션 정리 · 보관 삭제)
+
+`ops` 패키지가 두 개의 백그라운드 유지보수 작업을 데몬 스레드로 주기 실행합니다(`orci.ops.scheduling-enabled`, 기본 `true`). 잦은 재시작이 일어나도 첫 실행이 밀리지 않도록 실행 주기와 분리된 초기 지연(`orci.ops.stale-session-initial-delay` 기본 `1m`, `orci.ops.retention-initial-delay` 기본 `5m`) 뒤에 첫 실행을 돌리고 이후 각 주기로 반복합니다. 다중 인스턴스 환경에서 중복 실행을 막기 위해 각 작업은 전용 JDBC 커넥션에서 작업별 고유 키로 PostgreSQL 세션 수준 advisory lock(`pg_try_advisory_lock` / `pg_advisory_unlock`)을 잡은 경우에만 실행하고, 다른 인스턴스가 이미 잠금을 잡고 있으면 `INFO` 로그를 남기고 해당 회차를 건너뜁니다. 통합 테스트에서는 `orci.ops.scheduling-enabled=false`로 백그라운드 스케줄러를 끄고 각 작업 빈(`StaleSessionCleanupJob`, `RetentionCleanupJob`)의 `runOnce()`를 직접 호출해 검증합니다. AI 큐 연동 스케줄러(릴레이·이벤트 소비자·작업 감시)는 별도 플래그 `orci.ai.enabled`(기본 `false`)로 제어합니다.
+
+### 방치 세션 정리 (`ops.StaleSessionCleanupJob`)
+
+- **초기 지연 · 실행 주기**: `orci.ops.stale-session-initial-delay`(기본 `1m`) · `orci.ops.stale-session-interval`(기본 `10m`)
+- **대상**: `started_at <= now - orci.practice.stale-after` (기본 `12h`)인 `IN_PROGRESS` 세션
+- **동작**: 세션마다 행 잠금 아래 `PracticeSessionService.abortStaleSession(sessionId)`를 호출해 상태를 `ABORTED`로 닫습니다. 저장된 회차가 있으면 마지막 회차의 `ended_at`까지를 `credited_seconds`로 인정하고 같은 트랜잭션에서 `PracticeReport`를 생성합니다. 회차가 없으면 `ended_at`은 `null`, `credited_seconds`는 `0`, 리포트는 만들지 않습니다. 닫힌 세션에 뒤늦게 들어온 회차 저장 요청은 `409 SESSION_CLOSED`로 거부됩니다.
+
+### 14일 보관 삭제 (`ops.RetentionCleanupJob` · 패키지별 `PurgeStep`)
+
+- **초기 지연 · 실행 주기**: `orci.ops.retention-initial-delay`(기본 `5m`) · `orci.ops.retention-interval`(기본 `24h`)
+- **기준 시각**: `cutoff = now - orci.retention.period` (기본 `14d`)
+- **실행 순서 및 오류 격리** (`PurgeStep.order()` 오름차순): `practice`(100) → `notation`(200) → `jobs`(300) → `score`(400) → `org`(500) → `account`(600). 한 단계가 예외를 던져도 단계 이름과 함께 `ERROR` 로그를 남기고 나머지 단계를 순서대로 이어서 실행하며, 실패가 있었음을 로그에 보고합니다. `score` 단계는 아직 `measure`·`processing_job`·`annotation`·`accompaniment_part` 행이 남은 버전은 건너뛰어 중간 세션 삭제나 선행 단계 실패 때 FK 오류가 나지 않게 합니다.
+- **두 층 삭제 규칙**:
+  1. **내용 층 (14일 후 삭제)**:
+     - 탈퇴(`WITHDRAWN`) 후 14일이 지난 사용자의 개인 연습 결과(`practice_session` 및 cascade 하위 `practice_run`·`comprehensive_feedback`·`practice_report`). `users` 행은 FK 유지를 위해 영구 보관합니다.
+     - 만료된 `DISCARDED`·`SUPERSEDED` 버전의 `annotation`·`accompaniment_part`(재생 객체 포함)·`score_file`. 공유 `ScoreFile` 원본 S3 객체는 그 `file_uri`를 가리키는 행이 모두 사라질 때만 삭제합니다.
+     - 만료된 `DISCARDED` 그룹의 `announcement`, 만료된 `WITHDRAWN` `membership`, 폐기되었거나 만료된 `refresh_token`.
+  2. **구조 층 (`PracticeSession` 참조 보호)**:
+     - 활성 사용자의 `PracticeSession`이 참조하는 만료 버전은 `score_version`·`measure`·`music_element`·해당 악보의 `score_part`·`score`·조상 `part_group`과 `processing_job` 행을 남깁니다. 단, 그 버전의 `processing_job` S3 산출물은 14일이 지나면 삭제하고 `result_ref`를 `null`로 비웁니다(이력 경로로 다시 만든 PDF는 생성 후 14일간 보관).
+     - 어떤 세션도 참조하지 않는 만료 버전은 `music_element`·`measure`·`job_outbox`(작업 행보다 먼저 삭제)·`processing_job`·`score_version`까지 삭제합니다. 삭제되는 버전을 `base_version_id`로 가리키던 보관 버전은 `base_version_id`를 `null`로 비웁니다. 만료된 `DISCARDED` 그룹 아래 남은 버전이 없는 `score`·`score_part`, 그리고 하위 그룹·악보·소속·공지가 남지 않은 만료 `DISCARDED` `part_group`도 하위부터 차례로 삭제합니다.
+     - `RECOGNITION` 작업의 S3 산출물은 실패한 시도의 잔여물까지 포함해 작업 단위 접두사 `recognition/{versionId}/{jobId}/`를 `ObjectStore.deletePrefix`로 통째로 지웁니다.
+
 ## 프로젝트 구성
 
 ```
@@ -211,22 +240,38 @@ src/main/java/com/thewings/orci/
 │              web(ApiPaths·OpenApiConfig·요청 시각 JSON 규칙·검증 애너테이션),
 │              storage(ObjectStore 포트), retention(PurgeStep SPI)
 ├── security/  SecurityConfig, access 토큰(AccessTokenService·AccessTokenFilter), AuthenticatedUser
-├── account/   User, RefreshToken, 인증·사용자 연산(AuthController·UserController), spi(LeaderDirectory·WithdrawalHook)
-├── org/       PartGroup, Membership, Announcement (조직)
-├── score/     Instrument, Score, ScorePart, ScoreVersion, ScoreFile (악보·파트·버전)
-├── notation/  Measure, MusicElement, Annotation, AccompanimentPart (마디·요소·필기·반주)
-├── practice/  PracticeSession, PracticeRun, ComprehensiveFeedback, PracticeReport (연습·결과)
-├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler, spi(JobInputSource), transport(JobQueue·OutboxRelay·JobEventConsumer)
-└── infra/     s3(S3ObjectStore), sqs(SqsJobQueue·AiProperties·릴레이/소비/감시 러너)
+├── account/   User, RefreshToken, 인증·사용자 연산(AuthController·UserController),
+│              spi(LeaderDirectory·WithdrawalHook), retention(AccountPurgeStep)
+├── org/       PartGroup, Membership, access(OrgAccess), announcement(Announcement),
+│              spi(GroupLifecycleHook), retention(OrgPurgeStep)
+├── score/     Instrument, Score, ScorePart, ScoreVersion, ScoreFile, ScoreLock, ScoreVersionReadiness,
+│              access(ScoreAccess), version, file, job(ProcessingJobController), ai(RecognitionInputSource),
+│              spi(NotationStats·PracticeHistoryLookup·VersionLifecycleHook), retention(ScorePurgeStep)
+├── notation/  Measure, MusicElement, Annotation, AccompanimentPart,
+│              annotation, accompaniment, recognition(RecognitionResultHandler), retention(NotationPurgeStep)
+├── practice/  PracticeSession, PracticeRun, ComprehensiveFeedback, PracticeReport,
+│              PracticeProperties, PracticeSessionService, retention(PracticePurgeStep)
+├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler,
+│              spi(JobInputSource), transport(JobQueue·OutboxRelay·JobEventConsumer), retention(JobsPurgeStep)
+├── infra/     s3(S3ObjectStore), sqs(SqsJobQueue·AiProperties·릴레이/소비/감시 러너)
+└── ops/       RetentionProperties, OpsProperties, OpsConfig, OpsScheduler,
+               PgAdvisoryLock, StaleSessionCleanupJob, RetentionCleanupJob
 src/main/resources/application.yml       설정
 src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql)
 src/test/java/com/thewings/orci/
-├── support/       IntegrationTestBase, AuthFixtures
+├── support/       IntegrationTestBase, Auth/Org/Score/Job/Storage/Recognition/Accompaniment/Practice/NotationJson/Queue 픽스처
 ├── schema/        스키마·시작 검사 (AT-01~AT-05)
 ├── architecture/  ArchitectureTest (AT-06)
 ├── common/        UuidV7·PageParams 단위 테스트
-├── account/       인증·사용자 연산 (AT-07~AT-12, AT-70), JWT 키 필수 검사, 페이지 파라미터 범위
-└── contract/      OpenApiContractTest (명세 스냅샷과 연산 비교)
+├── account/       인증·사용자 연산 (AT-07~AT-12, AT-70)
+├── org/           조직·권한·공지 통합 테스트
+├── score/         악기·악보·파트·버전·파일·작업 통합 테스트
+├── notation/      마디·요소·필기·반주·인식 결과 적재 통합 테스트
+├── practice/      연습 세션·회차·리포트·통계 통합 테스트
+├── jobs/          작업 상태 전이·outbox·감시 테스트
+├── infra/         S3·SQS 어댑터 및 인식 왕복 통합 테스트
+├── ops/           방치 세션 정리·보관 삭제 통합 테스트 및 설정 단위 테스트 (AT-63~AT-67, AT-83)
+└── contract/      OpenApiContractTest (명세 스냅샷 82개 연산 일치 검사, AT-68)
 src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs c722e4b). CI는 서브모듈을 받지 않습니다
 src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
