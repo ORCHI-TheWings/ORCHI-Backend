@@ -104,4 +104,43 @@ public class ScoreVersion extends UuidEntity {
   public Instant getStatusChangedAt() {
     return statusChangedAt;
   }
+
+  /** Reports whether this version is an open {@code DRAFT}. */
+  public boolean isDraft() {
+    return versionStatus == VersionStatus.DRAFT;
+  }
+
+  /** Reports whether this version is the {@code ACTIVE} version. */
+  public boolean isActive() {
+    return versionStatus == VersionStatus.ACTIVE;
+  }
+
+  /** Reports whether this version was derived from a base version. */
+  public boolean isDerived() {
+    return baseVersionId != null;
+  }
+
+  /** Updates the draft's change summary. */
+  public void updateChangeSummary(String changeSummary) {
+    this.changeSummary = changeSummary;
+  }
+
+  /** Publishes this version as {@code ACTIVE}, recording the publisher and transition time. */
+  public void publish(UUID publishedBy, Instant now) {
+    this.versionStatus = VersionStatus.ACTIVE;
+    this.publishedBy = Objects.requireNonNull(publishedBy, "publishedBy");
+    this.statusChangedAt = Objects.requireNonNull(now, "now");
+  }
+
+  /** Marks this previously active version as {@code SUPERSEDED}. */
+  public void supersede(Instant now) {
+    this.versionStatus = VersionStatus.SUPERSEDED;
+    this.statusChangedAt = Objects.requireNonNull(now, "now");
+  }
+
+  /** Marks this version as {@code DISCARDED}, recording the transition time. */
+  public void discard(Instant now) {
+    this.versionStatus = VersionStatus.DISCARDED;
+    this.statusChangedAt = Objects.requireNonNull(now, "now");
+  }
 }

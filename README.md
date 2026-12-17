@@ -111,6 +111,10 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `JOBS_RECOGNITION_TIMEOUT` | `orci.jobs.recognition-timeout` | `10m` | `RUNNING` 작업 감시 시간 한도 |
 | `JOBS_DISPATCH_WAIT_LIMIT` | `orci.jobs.dispatch-wait-limit` | `30m` | `QUEUED` 발행 뒤 재발행 대기 한도 |
 | `JOBS_DISPATCH_TYPES` | `orci.jobs.dispatch-types` | `RECOGNITION` | outbox 행을 남기고 감시할 작업 유형 목록 |
+| (`ORCI_UPLOAD_MAX_FILES`) | `orci.upload.max-files` | `1` | 버전당 업로드 허용 파일 수 상한 |
+| (`ORCI_UPLOAD_ALLOWED_CONTENT_TYPES`) | `orci.upload.allowed-content-types` | `image/jpeg,image/png` | 허용 MIME 형식 목록. PDF(`application/pdf`)는 기본 꺼짐(D4) |
+| (`ORCI_UPLOAD_MAX_BYTES`) | `orci.upload.max-bytes` | `15MB` | 이미지 파일 1장당 크기 상한 |
+| (`ORCI_UPLOAD_MAX_PDF_BYTES`) | `orci.upload.max-pdf-bytes` | `50MB` | PDF(`application/pdf`) 파일 크기 상한. PDF를 켠 경우 쪽수 한도(≤ 30쪽)는 업로드 시점이 아니라 인식 단계에서 검사합니다 |
 
 예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간은 필요할 때 `.env`에 더합니다.
 

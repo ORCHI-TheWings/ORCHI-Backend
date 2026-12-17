@@ -19,8 +19,8 @@
 | 3 | `feat/org-groups-memberships` | [x] | [x] | [x] | [x] | #15 |
 | 4 | `feat/announcements` | [x] | [x] | [x] | [x] | #16 |
 | 5 | `feat/scores-parts` | [x] | [x] | [x] | [x] | #17 |
-| 6 | `feat/jobs-storage-core` | [x] | [ ] | [ ] | [ ] | — |
-| 7 | `feat/score-versions-files` | [ ] | [ ] | [ ] | [ ] | — |
+| 6 | `feat/jobs-storage-core` | [x] | [x] | [x] | [x] | #18 |
+| 7 | `feat/score-versions-files` | [x] | [ ] | [ ] | [ ] | — |
 | 8 | `feat/notation-measures-elements` | [ ] | [ ] | [ ] | [ ] | — |
 | 9 | `feat/recognition-result` | [ ] | [ ] | [ ] | [ ] | — |
 | 10 | `feat/ai-queue-transport` | [ ] | [ ] | [ ] | [ ] | — |
