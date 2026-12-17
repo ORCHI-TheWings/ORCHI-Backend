@@ -27,7 +27,7 @@
 | 11 | `feat/annotations-accompaniment` | [x] | [x] | [x] | [x] | #23 |
 | 12 | `feat/processing-jobs-api` | [x] | [x] | [x] | [x] | #24 |
 | 13 | `feat/practice-sessions` | [x] | [x] | [x] | [x] | #25 |
-| 14 | `feat/retention-cleanup` | [ ] | [ ] | [ ] | [ ] | — |
+| 14 | `feat/retention-cleanup` | [x] | [ ] | [ ] | [ ] | — |
 
 마무리:
 
@@ -133,7 +133,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | 11 | `feat/annotations-accompaniment` | 필기, 배포 때 개인 필기 이월, 반주 조회 | 7 |
 | 12 | `feat/processing-jobs-api` | 작업 조회, PDF 작업 요청과 재사용 | 3 |
 | 13 | `feat/practice-sessions` | 세션·회차·피드백·리포트, 연습시간 통계 | 12 |
-| 14 | `feat/retention-cleanup` | 방치 세션 정리, 14일 보관 삭제(인식 결과는 작업 접두사째), 81개 연산 계약 검사 | 0 |
+| 14 | `feat/retention-cleanup` | 방치 세션 정리, 14일 보관 삭제(인식 결과는 작업 접두사째), 82개 연산 계약 검사 | 0 |
 
 합계 81개다.
 
@@ -170,7 +170,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | 11 | 공유·개인 필기의 버전 상태 규칙, 내 개인 필기만 조회, 배포 때 이월과 분리 표시 |
 | 12 | PDF 작업 버전당 1개, 완료 작업의 다운로드 URL, 열람 범위 |
 | 13 | 준비된 활성 버전에서만 시작, 세션·회차 멱등, 시각 검사, 인정 시간과 리포트, 본인만 열람 |
-| 14 | 12시간 지난 세션 중단 처리, 14일 지난 자료 삭제와 두 층 보관 규칙, 인식 결과 접두사 삭제, 81개 연산 일치 |
+| 14 | 12시간 지난 세션 중단 처리, 14일 지난 자료 삭제와 두 층 보관 규칙, 인식 결과 접두사 삭제, 82개 연산 일치 |
 
 끝으로 `docker compose up -d --build`로 PostgreSQL, MinIO, 앱을 함께 띄우고 회원가입부터 파일 업로드·다운로드까지 curl로 한 번 실제로 돈다. `compose.ai-local.yaml`을 더해 ElasticMQ와 함께 띄우면, 파일 등록 뒤 인식 큐에 요청 메시지 1개가 들어갔는지도 curl로 확인한다.
 

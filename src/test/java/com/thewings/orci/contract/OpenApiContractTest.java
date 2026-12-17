@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
@@ -22,13 +21,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * The operations the application exposes under {@code /api/v1} match the specification snapshot
- * {@code src/test/resources/contract/openapi.yaml} (a copy of ORCI-Docs {@code c722e4b}) by method,
- * path and {@code operationId}.
- *
- * <p>Until every feature is in, the application exposes a subset of the 81 operations: no operation
- * may differ from or be missing in the snapshot, and the operations of the features merged so far
- * must be present.
+ * AT-68: all 82 operations exposed under {@code /api/v1} match the specification snapshot {@code
+ * src/test/resources/contract/openapi.yaml} exactly by method, path and {@code operationId} (no
+ * missing and no extra operations).
  */
 class OpenApiContractTest extends IntegrationTestBase {
 
@@ -36,20 +31,6 @@ class OpenApiContractTest extends IntegrationTestBase {
   private static final String PREFIX = "/api/v1";
   private static final Set<String> HTTP_METHODS =
       Set.of("get", "put", "post", "delete", "patch", "head", "options", "trace");
-
-  /** Operations of the merged features plus newly added F20 lifetime stats operation. */
-  private static final Set<String> IMPLEMENTED =
-      Set.of(
-          "login",
-          "refreshToken",
-          "logout",
-          "listUsers",
-          "createUser",
-          "getUser",
-          "updateUser",
-          "withdrawUser",
-          "changePassword",
-          "getLifetimePracticeStats");
 
   @Autowired MockMvc mvc;
 
@@ -59,21 +40,14 @@ class OpenApiContractTest extends IntegrationTestBase {
   record Operation(String method, String path, String operationId) {}
 
   @Test
-  void implementedOperationsMatchSnapshot() throws Exception {
+  void allOperationsMatchSnapshot() throws Exception {
     Set<Operation> snapshot = snapshotOperations();
     List<Operation> exposed = exposedOperations();
 
     assertThat(snapshot).hasSize(82);
     assertThat(exposed).doesNotHaveDuplicates();
     assertThat(exposed.stream().map(Operation::operationId)).doesNotHaveDuplicates();
-    assertThat(snapshot).containsAll(exposed);
-    assertThat(exposed)
-        .containsAll(
-            snapshot.stream()
-                .filter(operation -> IMPLEMENTED.contains(operation.operationId()))
-                .toList());
-    assertThat(exposed.stream().map(Operation::operationId).collect(Collectors.toSet()))
-        .containsAll(IMPLEMENTED);
+    assertThat(new HashSet<>(exposed)).containsExactlyInAnyOrderElementsOf(snapshot);
   }
 
   private static Set<Operation> snapshotOperations() throws IOException {
