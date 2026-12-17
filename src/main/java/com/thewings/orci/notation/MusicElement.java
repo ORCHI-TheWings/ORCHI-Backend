@@ -117,4 +117,28 @@ public class MusicElement extends UuidEntity {
   public RecognitionStatus getRecognitionStatus() {
     return recognitionStatus;
   }
+
+  /**
+   * Corrects editable fields of this element. Recognized elements transition to {@link
+   * RecognitionStatus#CORRECTED}; user-added symbols keep {@link RecognitionStatus#USER_ADDED}.
+   * Null arguments leave the corresponding field unchanged.
+   *
+   * @param beatOffset new beat offset within the measure, or {@code null} to keep existing
+   * @param duration new duration, or {@code null} to keep existing
+   * @param valuePayload new serialized JSON object payload, or {@code null} to keep existing
+   */
+  public void correct(Double beatOffset, Double duration, String valuePayload) {
+    if (beatOffset != null) {
+      this.beatOffset = beatOffset;
+    }
+    if (duration != null) {
+      this.duration = duration;
+    }
+    if (valuePayload != null) {
+      this.valuePayload = valuePayload;
+    }
+    if (this.recognitionStatus != RecognitionStatus.USER_ADDED) {
+      this.recognitionStatus = RecognitionStatus.CORRECTED;
+    }
+  }
 }
