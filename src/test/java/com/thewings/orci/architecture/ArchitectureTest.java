@@ -30,9 +30,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>{@code common} ← {@code security} ← {@code account} ← {@code org} ← {@code score} ← {@code
  * notation} ← {@code practice} (the right side may import the left side). {@code jobs} imports only
- * {@code common} and is imported only by {@code score}, {@code notation} and {@code ops}. Nobody
- * imports {@code infra} or {@code ops}. Entities of different packages refer to each other by UUID
- * columns, never by JPA associations.
+ * {@code common} and is imported only by {@code score}, {@code notation}, {@code ops} and {@code
+ * infra}. Nobody imports {@code infra} or {@code ops}. Entities of different packages refer to each
+ * other by UUID columns, never by JPA associations.
  */
 class ArchitectureTest {
 
@@ -92,7 +92,7 @@ class ArchitectureTest {
         .whereLayer("practice")
         .mayOnlyBeAccessedByLayers("infra", "ops")
         .whereLayer("jobs")
-        .mayOnlyBeAccessedByLayers("score", "notation", "ops")
+        .mayOnlyBeAccessedByLayers("score", "notation", "ops", "infra")
         .whereLayer("infra")
         .mayNotBeAccessedByAnyLayer()
         .whereLayer("ops")

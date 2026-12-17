@@ -85,6 +85,20 @@ public record JobsProperties(
     return true;
   }
 
+  /** Validates that {@code recognitionTimeout} is strictly positive. */
+  @AssertTrue(message = "recognitionTimeout must be positive")
+  public boolean isRecognitionTimeoutPositive() {
+    return recognitionTimeout == null
+        || (!recognitionTimeout.isZero() && !recognitionTimeout.isNegative());
+  }
+
+  /** Validates that {@code dispatchWaitLimit} is strictly positive. */
+  @AssertTrue(message = "dispatchWaitLimit must be positive")
+  public boolean isDispatchWaitLimitPositive() {
+    return dispatchWaitLimit == null
+        || (!dispatchWaitLimit.isZero() && !dispatchWaitLimit.isNegative());
+  }
+
   /** Validates that {@code clockSkewTolerance} is strictly positive. */
   @AssertTrue(message = "clockSkewTolerance must be positive")
   public boolean isClockSkewTolerancePositive() {

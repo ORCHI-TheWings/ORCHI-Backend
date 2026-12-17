@@ -37,6 +37,22 @@ orci:
     recognition-timeout: ${JOBS_RECOGNITION_TIMEOUT:10m}
     dispatch-wait-limit: ${JOBS_DISPATCH_WAIT_LIMIT:30m}
     dispatch-types: ${JOBS_DISPATCH_TYPES:RECOGNITION}
+  ai:
+    enabled: ${ORCI_AI_ENABLED:false}
+    route: ${ORCI_AI_ROUTE:DIRECT}
+    notation-max-bytes: ${ORCI_AI_NOTATION_MAX_BYTES:10MB}
+    sqs:
+      endpoint: ${ORCI_AI_SQS_ENDPOINT:http://localhost:9324}
+      region: ${ORCI_AI_SQS_REGION:us-east-1}
+      access-key: ${ORCI_AI_SQS_ACCESS_KEY:x}
+      secret-key: ${ORCI_AI_SQS_SECRET_KEY:x}
+    queues:
+      restoration: ${ORCI_AI_QUEUE_RESTORATION:orci-restoration-requests}
+      recognition: ${ORCI_AI_QUEUE_RECOGNITION:orci-recognition-requests}
+      events: ${ORCI_AI_QUEUE_EVENTS:orci-job-events}
+    relay-interval: ${ORCI_AI_RELAY_INTERVAL:1s}
+    watchdog-interval: ${ORCI_AI_WATCHDOG_INTERVAL:1m}
+    event-wait: ${ORCI_AI_EVENT_WAIT:20s}
 
 springdoc:
   api-docs:

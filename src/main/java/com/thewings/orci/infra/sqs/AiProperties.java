@@ -1,0 +1,100 @@
+package com.thewings.orci.infra.sqs;
+
+import com.thewings.orci.jobs.transport.AiRoute;
+import com.thewings.orci.jobs.transport.QueueRole;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.net.URI;
+import java.time.Duration;
+import java.util.EnumMap;
+import java.util.Map;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+/**
+ * AI queue transport and scheduling settings under {@code orci.ai.*} (Contracts C10).
+ *
+ * @param enabled whether SQS relay, event consumer and watchdog runners are active (default {@code
+ *     false})
+ * @param route recognition route controlling {@code payload.mode} and request queue (default {@code
+ *     DIRECT})
+ * @param sqs SQS broker connection settings
+ * @param queues queue names for restoration, recognition and events
+ * @param relayInterval delay between outbox relay cycles (default {@code 1s})
+ * @param watchdogInterval delay between watchdog {@code sweep} cycles (default {@code 1m})
+ * @param eventWait SQS long-poll wait duration for the events queue (default {@code 20s}, max
+ *     {@code 20s})
+ */
+@Validated
+@ConfigurationProperties("orci.ai")
+public record AiProperties(
+    @DefaultValue("false") boolean enabled,
+    @DefaultValue("DIRECT") @NotNull AiRoute route,
+    @DefaultValue @Valid @NotNull Sqs sqs,
+    @DefaultValue @Valid @NotNull Queues queues,
+    @DefaultValue("1s") @NotNull Duration relayInterval,
+    @DefaultValue("1m") @NotNull Duration watchdogInterval,
+    @DefaultValue("20s") @NotNull Duration eventWait) {
+
+  /** Maximum SQS {@code WaitTimeSeconds} allowed by the SQS API. */
+  public static final Duration MAX_EVENT_WAIT = Duration.ofSeconds(20);
+
+  /** Validates that {@code relayInterval} is strictly positive. */
+  @AssertTrue(message = "relayInterval must be positive")
+  public boolean isRelayIntervalPositive() {
+    return relayInterval == null || (!relayInterval.isZero() && !relayInterval.isNegative());
+  }
+
+  /** Validates that {@code watchdogInterval} is strictly positive. */
+  @AssertTrue(message = "watchdogInterval must be positive")
+  public boolean isWatchdogIntervalPositive() {
+    return watchdogInterval == null
+        || (!watchdogInterval.isZero() && !watchdogInterval.isNegative());
+  }
+
+  /** Validates that {@code eventWait} is within the SQS {@code 0s..20s} long-polling range. */
+  @AssertTrue(message = "eventWait must be between 0s and 20s")
+  public boolean isEventWaitWithinSqsLimit() {
+    return eventWait == null
+        || (!eventWait.isNegative() && eventWait.compareTo(MAX_EVENT_WAIT) <= 0);
+  }
+
+  /**
+   * SQS client connection settings, {@code orci.ai.sqs.*}.
+   *
+   * @param endpoint SQS endpoint URL (local ElasticMQ or deployment {@code https://queue.<domain>})
+   * @param region signing region
+   * @param accessKey SQS access key (ElasticMQ ignores credentials; default {@code x})
+   * @param secretKey SQS secret key (ElasticMQ ignores credentials; default {@code x})
+   */
+  public record Sqs(
+      @DefaultValue("http://localhost:9324") @NotNull URI endpoint,
+      @DefaultValue("us-east-1") @NotBlank String region,
+      @DefaultValue("x") @NotBlank String accessKey,
+      @DefaultValue("x") @NotBlank String secretKey) {}
+
+  /**
+   * Logical queue names, {@code orci.ai.queues.*}.
+   *
+   * @param restoration restoration request queue name
+   * @param recognition recognition request queue name
+   * @param events worker lifecycle events queue name
+   */
+  public record Queues(
+      @DefaultValue("orci-restoration-requests") @NotBlank String restoration,
+      @DefaultValue("orci-recognition-requests") @NotBlank String recognition,
+      @DefaultValue("orci-job-events") @NotBlank String events) {
+
+    /** Returns an immutable map from {@link QueueRole} to configured queue name. */
+    public Map<QueueRole, String> asRoleMap() {
+      Map<QueueRole, String> map = new EnumMap<>(QueueRole.class);
+      map.put(QueueRole.RESTORATION, restoration);
+      map.put(QueueRole.RECOGNITION, recognition);
+      map.put(QueueRole.EVENTS, events);
+      return Map.copyOf(map);
+    }
+  }
+}

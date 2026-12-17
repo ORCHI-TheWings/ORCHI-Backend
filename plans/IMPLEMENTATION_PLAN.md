@@ -23,7 +23,7 @@
 | 7 | `feat/score-versions-files` | [x] | [x] | [x] | [x] | #19 |
 | 8 | `feat/notation-measures-elements` | [x] | [x] | [x] | [x] | #20 |
 | 9 | `feat/recognition-result` | [x] | [x] | [x] | [x] | #21 |
-| 10 | `feat/ai-queue-transport` | [ ] | [ ] | [ ] | [ ] | — |
+| 10 | `feat/ai-queue-transport` | [x] | [ ] | [ ] | [ ] | — |
 | 11 | `feat/annotations-accompaniment` | [ ] | [ ] | [ ] | [ ] | — |
 | 12 | `feat/processing-jobs-api` | [ ] | [ ] | [ ] | [ ] | — |
 | 13 | `feat/practice-sessions` | [ ] | [ ] | [ ] | [ ] | — |

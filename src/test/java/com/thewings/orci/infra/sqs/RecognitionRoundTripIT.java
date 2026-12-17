@@ -1,0 +1,273 @@
+package com.thewings.orci.infra.sqs;
+
+import static com.thewings.orci.support.AuthFixtures.bearer;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.thewings.orci.common.id.Ids;
+import com.thewings.orci.common.storage.ObjectStore;
+import com.thewings.orci.infra.s3.StorageProperties;
+import com.thewings.orci.jobs.JobService;
+import com.thewings.orci.jobs.JobStatus;
+import com.thewings.orci.jobs.JobType;
+import com.thewings.orci.jobs.ProcessingJob;
+import com.thewings.orci.jobs.transport.JobQueue;
+import com.thewings.orci.jobs.transport.QueueRole;
+import com.thewings.orci.support.AuthFixtures;
+import com.thewings.orci.support.AuthFixtures.Account;
+import com.thewings.orci.support.FakeWorker;
+import com.thewings.orci.support.FakeWorker.ReceivedAttempt;
+import com.thewings.orci.support.IntegrationTestBase;
+import com.thewings.orci.support.OrgFixtures;
+import com.thewings.orci.support.QueueTestSupport;
+import com.thewings.orci.support.QueueTestSupport.QueueCounts;
+import com.thewings.orci.support.ScoreFixtures;
+import com.thewings.orci.support.StorageFixtures;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sqs.SqsClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * AT-81: full end-to-end recognition flow from file registration through ElasticMQ, {@link
+ * FakeWorker}, MinIO result storage, retry with delay, attempt cleanup, and persisted measures.
+ */
+@TestPropertySource(
+    properties = {
+      "orci.ai.enabled=true",
+      "orci.ai.relay-interval=1s",
+      "orci.ai.event-wait=1s",
+      "orci.jobs.retry-delays=1s,2s"
+    })
+class RecognitionRoundTripIT extends IntegrationTestBase {
+
+  private static final byte[] PNG_SIGNATURE =
+      new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+
+  private final HttpClient http = HttpClient.newHttpClient();
+
+  @DynamicPropertySource
+  static void registerSqs(DynamicPropertyRegistry registry) {
+    QueueTestSupport.registerProperties(registry);
+  }
+
+  @Autowired MockMvc mvc;
+  @Autowired ObjectMapper objectMapper;
+  @Autowired ObjectStore objectStore;
+  @Autowired S3Client s3Client;
+  @Autowired StorageProperties storageProperties;
+  @Autowired SqsClient sqsClient;
+  @Autowired JobQueue jobQueue;
+  @Autowired JobService jobService;
+
+  private AuthFixtures auth;
+  private OrgFixtures org;
+  private ScoreFixtures scores;
+  private StorageFixtures storage;
+
+  @BeforeEach
+  void setUp() {
+    auth = new AuthFixtures(mvc, objectMapper);
+    org = new OrgFixtures(mvc, objectMapper);
+    scores = new ScoreFixtures(mvc, objectMapper);
+    storage = new StorageFixtures(s3Client, storageProperties);
+    QueueTestSupport.purgeAll(sqsClient);
+  }
+
+  /**
+   * AT-81: file registration -> outbox relay -> FakeWorker -> event consumer -> measures loaded,
+   * including retryable attempt-1 failure with delayed retry and failed-attempt prefix cleanup.
+   */
+  @Test
+  void fileRegistrationToRecognizedMeasures() throws Exception {
+    Account leader = auth.newAccount("at81-leader");
+    UUID groupId = org.createOrchestra(leader, "AT81-" + Ids.next());
+
+    UUID s1 = scores.createScore(leader, groupId, "Score1");
+    scores.createScorePart(leader, s1, "Violin I");
+    scores.createScorePart(leader, s1, "Violin II");
+    UUID v1 = createDraft(leader, s1);
+
+    UUID s2 = scores.createScore(leader, groupId, "Score2");
+    scores.createScorePart(leader, s2, "Flute I");
+    scores.createScorePart(leader, s2, "Flute II");
+    UUID v2 = createDraft(leader, s2);
+
+    try (FakeWorker worker = new FakeWorker(jobQueue, storage, objectMapper)) {
+      worker.start();
+
+      // 1 & 2. V1 succeeds on attempt 1 -> readiness READY and all measures loaded.
+      uploadAndRegisterPng(leader, v1);
+      JsonNode v1Ready = awaitReady(leader, v1, Duration.ofSeconds(10));
+      assertThat(v1Ready.get("readiness").asString()).isEqualTo("READY");
+
+      ProcessingJob j1 = jobService.latest(JobType.RECOGNITION, v1).orElseThrow();
+      assertThat(j1.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+      assertThat(j1.getAttempt()).isEqualTo(1);
+      assertThat(j1.getWorkerVersion()).isEqualTo(FakeWorker.WORKER_VERSION);
+
+      JsonNode v1Measures = getMeasures(leader, v1);
+      assertThat(v1Measures.isArray()).isTrue();
+      assertThat(v1Measures).hasSize(FakeWorker.EXPECTED_MEASURE_COUNT);
+
+      // 3. V2 fails on attempt 1 (retryable) -> retried after >= 1s -> succeeds on attempt 2.
+      worker.failFirstAttemptFor(v2);
+      uploadAndRegisterPng(leader, v2);
+      JsonNode v2Ready = awaitReady(leader, v2, Duration.ofSeconds(10));
+      assertThat(v2Ready.get("readiness").asString()).isEqualTo("READY");
+
+      ProcessingJob j2 = jobService.latest(JobType.RECOGNITION, v2).orElseThrow();
+      assertThat(j2.getStatus()).isEqualTo(JobStatus.SUCCEEDED);
+      assertThat(j2.getAttempt()).isEqualTo(2);
+      assertThat(j2.getResultRef()).isEqualTo("recognition/" + v2 + "/" + j2.getId() + "/2/");
+
+      // Failed attempt 1 prefix has been cleaned up after commit.
+      assertThat(objectStore.listKeys("recognition/" + v2 + "/" + j2.getId() + "/1/")).isEmpty();
+
+      // FakeWorker received attempts 1 then 2, with attempt 2 >= 1s after first FAILED event.
+      List<ReceivedAttempt> v2Attempts = worker.receivedAttempts(v2);
+      assertThat(v2Attempts).extracting(ReceivedAttempt::attempt).containsExactly(1, 2);
+      Instant firstFailureSent = worker.firstFailureSentAt(v2);
+      assertThat(firstFailureSent).isNotNull();
+      assertThat(Duration.between(firstFailureSent, v2Attempts.get(1).receivedAt()))
+          .isGreaterThanOrEqualTo(Duration.ofSeconds(1));
+
+      JsonNode v2Measures = getMeasures(leader, v2);
+      assertThat(v2Measures).hasSize(FakeWorker.EXPECTED_MEASURE_COUNT);
+    }
+
+    // All three queues have 0 visible and 0 in-flight messages once processing finishes.
+    awaitAllQueuesEmpty(Duration.ofSeconds(5));
+  }
+
+  private UUID createDraft(Account leader, UUID scoreId) throws Exception {
+    String response =
+        mvc.perform(
+                post("/api/v1/scores/" + scoreId + "/score-versions")
+                    .with(bearer(leader.accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{}"))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return UUID.fromString(objectMapper.readTree(response).get("versionId").asString());
+  }
+
+  private void uploadAndRegisterPng(Account leader, UUID versionId) throws Exception {
+    String uploadResponse =
+        mvc.perform(
+                post("/api/v1/score-versions/" + versionId + "/score-files/upload-urls")
+                    .with(bearer(leader.accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "[{\"fileType\":\"IMAGE\",\"contentType\":\"image/png\","
+                            + "\"byteSize\":1000,\"fileOrder\":0}]"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    JsonNode item = objectMapper.readTree(uploadResponse).get(0);
+    URI uploadUrl = URI.create(item.get("uploadUrl").asString());
+    String objectKey = item.get("objectKey").asString();
+
+    HttpRequest put =
+        HttpRequest.newBuilder(uploadUrl)
+            .header("Content-Type", "image/png")
+            .PUT(HttpRequest.BodyPublishers.ofByteArray(pngBytes(1000)))
+            .build();
+    HttpResponse<Void> putResponse = http.send(put, HttpResponse.BodyHandlers.discarding());
+    assertThat(putResponse.statusCode()).isBetween(200, 299);
+
+    mvc.perform(
+            post("/api/v1/score-versions/" + versionId + "/score-files")
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "[{\"objectKey\":\""
+                        + objectKey
+                        + "\",\"fileType\":\"IMAGE\",\"fileOrder\":0}]"))
+        .andExpect(status().isCreated());
+  }
+
+  private JsonNode awaitReady(Account leader, UUID versionId, Duration timeout) throws Exception {
+    Instant deadline = Instant.now().plus(timeout);
+    JsonNode latest = null;
+    while (Instant.now().isBefore(deadline)) {
+      String body =
+          mvc.perform(get("/api/v1/score-versions/" + versionId).with(bearer(leader.accessToken())))
+              .andExpect(status().isOk())
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+      latest = objectMapper.readTree(body);
+      if ("READY".equals(latest.get("readiness").asString())) {
+        return latest;
+      }
+      Thread.sleep(100L);
+    }
+    throw new AssertionError(
+        "Version " + versionId + " did not become READY within " + timeout + "; last=" + latest);
+  }
+
+  private JsonNode getMeasures(Account leader, UUID versionId) throws Exception {
+    String body =
+        mvc.perform(
+                get("/api/v1/score-versions/" + versionId + "/measures")
+                    .with(bearer(leader.accessToken())))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return objectMapper.readTree(body);
+  }
+
+  private void awaitAllQueuesEmpty(Duration timeout) throws InterruptedException {
+    Instant deadline = Instant.now().plus(timeout);
+    while (true) {
+      boolean allEmpty = true;
+      for (QueueRole role : QueueRole.values()) {
+        QueueCounts counts = QueueTestSupport.counts(sqsClient, role);
+        if (counts.visible() != 0 || counts.notVisible() != 0) {
+          allEmpty = false;
+          break;
+        }
+      }
+      if (allEmpty || !Instant.now().isBefore(deadline)) {
+        break;
+      }
+      Thread.sleep(100L);
+    }
+    for (QueueRole role : QueueRole.values()) {
+      QueueCounts counts = QueueTestSupport.counts(sqsClient, role);
+      assertThat(counts.visible()).as("visible messages on %s", role).isZero();
+      assertThat(counts.notVisible()).as("in-flight messages on %s", role).isZero();
+    }
+  }
+
+  private static byte[] pngBytes(int length) {
+    byte[] bytes = new byte[length];
+    System.arraycopy(PNG_SIGNATURE, 0, bytes, 0, PNG_SIGNATURE.length);
+    Arrays.fill(bytes, PNG_SIGNATURE.length, length, (byte) 0x2A);
+    return bytes;
+  }
+}
