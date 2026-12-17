@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -371,6 +372,11 @@ class ElementEditIT extends IntegrationTestBase {
       MusicElement finalEn = elements.findById(enId).orElseThrow();
       Map<String, Object> finalPayload = jsonPayloads.read(finalEn.getValuePayload());
       if (patchResponse.getStatus() == 200) {
+        JsonNode patchBody =
+            objectMapper.readTree(patchResponse.getContentAsString(StandardCharsets.UTF_8));
+        assertThat(patchBody.get("elementId").asString()).isEqualTo(enId.toString());
+        assertThat(patchBody.get("valuePayload").get("pitch").asString()).isEqualTo("B4");
+        assertThat(patchBody.get("recognitionStatus").asString()).isEqualTo("CORRECTED");
         assertThat(finalPayload.get("pitch")).isEqualTo("B4");
         assertThat(finalEn.getRecognitionStatus()).isEqualTo(RecognitionStatus.CORRECTED);
       } else {
@@ -383,6 +389,143 @@ class ElementEditIT extends IntegrationTestBase {
     } finally {
       pool.shutdownNow();
     }
+  }
+
+  /**
+   * SG20: correcting a {@code USER_ADDED} symbol keeps {@code recognitionStatus = USER_ADDED},
+   * while correcting recognized or uncertain elements transitions them to {@code CORRECTED}.
+   */
+  @Test
+  void correctingUserAddedSymbolKeepsUserAddedStatus() throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    UUID root = org.createOrchestra(conductor, "R");
+    UUID part = org.createSubGroup(conductor, root, "P", leader.userId());
+    UUID scoreId = scores.createScore(leader, part, "S");
+    UUID sp1 = scores.createScorePart(leader, scoreId, "1st");
+    UUID versionId = versions.createFirstDraft(leader, scoreId);
+
+    Result seeded =
+        recognition.complete(
+            versionId,
+            Spec.of(
+                MeasureSpec.of(
+                    sp1,
+                    "m-0-1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "e-0-1-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.UNCERTAIN))));
+    UUID measureId = seeded.measures().get(0).getId();
+    final UUID uncertainNoteId = seeded.elements().get(0).getId();
+
+    // Add a SYMBOL (USER_ADDED), then PATCH its payload, beatOffset and duration.
+    String createdBody =
+        mvc.perform(
+                post("/api/v1/measures/" + measureId + "/music-elements")
+                    .with(bearer(leader.accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        "{\"elementType\":\"SYMBOL\",\"beatOffset\":1.0,\"duration\":0,"
+                            + "\"valuePayload\":{\"kind\":\"accent\"},"
+                            + "\"sourcePosition\":{\"page\":0,\"x\":10,\"y\":20}}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.recognitionStatus").value("USER_ADDED"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    UUID userSymbolId =
+        UUID.fromString(objectMapper.readTree(createdBody).get("elementId").asString());
+
+    mvc.perform(
+            patch("/api/v1/music-elements/" + userSymbolId)
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"valuePayload\":{\"kind\":\"marcato\"},"
+                        + "\"beatOffset\":2.0,\"duration\":0.5}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.elementId").value(userSymbolId.toString()))
+        .andExpect(jsonPath("$.valuePayload.kind").value("marcato"))
+        .andExpect(jsonPath("$.beatOffset").value(2.0))
+        .andExpect(jsonPath("$.duration").value(0.5))
+        .andExpect(jsonPath("$.recognitionStatus").value("USER_ADDED"));
+
+    MusicElement updatedSymbol = elements.findById(userSymbolId).orElseThrow();
+    assertThat(updatedSymbol.getRecognitionStatus()).isEqualTo(RecognitionStatus.USER_ADDED);
+    assertThat(jsonPayloads.read(updatedSymbol.getValuePayload()))
+        .isEqualTo(Map.of("kind", "marcato"));
+    assertThat(updatedSymbol.getBeatOffset()).isEqualTo(2.0);
+    assertThat(updatedSymbol.getDuration()).isEqualTo(0.5);
+
+    // Non-USER_ADDED element still transitions to CORRECTED.
+    mvc.perform(
+            patch("/api/v1/music-elements/" + uncertainNoteId)
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"beatOffset\":0.25}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.recognitionStatus").value("CORRECTED"))
+        .andExpect(jsonPath("$.beatOffset").value(0.25));
+    assertThat(elements.findById(uncertainNoteId).orElseThrow().getRecognitionStatus())
+        .isEqualTo(RecognitionStatus.CORRECTED);
+  }
+
+  /**
+   * SG21: PATCH with no updatable field ({@code {}} or all fields {@code null}) returns {@code 400
+   * application/problem+json} with {@code errors[]} and leaves the element completely unchanged.
+   */
+  @Test
+  void emptyPatchRejectedWithValidationErrors() throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    UUID root = org.createOrchestra(conductor, "R");
+    UUID part = org.createSubGroup(conductor, root, "P", leader.userId());
+    UUID scoreId = scores.createScore(leader, part, "S");
+    UUID sp1 = scores.createScorePart(leader, scoreId, "1st");
+    UUID versionId = versions.createFirstDraft(leader, scoreId);
+
+    Result seeded =
+        recognition.complete(
+            versionId,
+            Spec.of(
+                MeasureSpec.of(
+                    sp1,
+                    "m-0-1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "e-0-1-1", 0.5, 1.0, Map.of("pitch", "G4"), RecognitionStatus.UNCERTAIN))));
+    UUID elementId = seeded.elements().get(0).getId();
+    ElementSnapshot before = snapshotOf(elements.findById(elementId).orElseThrow());
+
+    // 1. Empty JSON object {}.
+    mvc.perform(
+            patch("/api/v1/music-elements/" + elementId)
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1))
+        .andExpect(jsonPath("$.errors[0].field").isString())
+        .andExpect(jsonPath("$.errors[0].message").isString());
+    assertThat(snapshotOf(elements.findById(elementId).orElseThrow())).isEqualTo(before);
+
+    // 2. All fields explicitly null.
+    mvc.perform(
+            patch("/api/v1/music-elements/" + elementId)
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"valuePayload\":null,\"beatOffset\":null,\"duration\":null}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.errors").isArray())
+        .andExpect(jsonPath("$.errors.length()").value(1))
+        .andExpect(jsonPath("$.errors[0].field").isString())
+        .andExpect(jsonPath("$.errors[0].message").isString());
+    assertThat(snapshotOf(elements.findById(elementId).orElseThrow())).isEqualTo(before);
   }
 
   private List<ElementSnapshot> snapshotElements(UUID versionId) {

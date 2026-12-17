@@ -122,14 +122,21 @@ public class MusicElementService {
 
   /**
    * Corrects an element ({@code correct(payload)}) on an editable {@code DRAFT} version ({@code
-   * AUTHOR(v)}), setting {@code recognitionStatus} to {@code CORRECTED}.
+   * AUTHOR(v)}). User-added symbols keep {@code USER_ADDED}; all other statuses transition to
+   * {@code CORRECTED}.
    *
+   * @throws IllegalArgumentException when no editable field is provided (HTTP requests are rejected
+   *     with {@code 400} by bean validation before reaching this method)
    * @throws DomainException {@code 409 NOT_DRAFT} when the version is not a {@code DRAFT}; {@code
    *     409 VERSION_NOT_READY} while recognition is still in progress
    */
   @Transactional
   public MusicElementResponse updateMusicElement(
       UUID callerId, UUID elementId, MusicElementUpdateRequest request) {
+    if (!request.hasAnyField()) {
+      throw new IllegalArgumentException(
+          "at least one of valuePayload, beatOffset or duration must be provided");
+    }
     UUID versionId =
         elements
             .findVersionIdById(elementId)
