@@ -39,7 +39,7 @@
 | # | 작업 | 브랜치 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | H1 | 명세 동기화 v1.1 (ORCI-Docs PR #7·#8 반영, 계약 사본 일치) | `chore/docs-v1.1-sync` | [x] | [x] | [x] | [x] | #29 |
-| H2 | L1 폐기된 버전의 진행 중 작업 취소, 닫힌 버전 결과 거부 | `fix/cancel-jobs-on-discard` | [x] | [ ] | [ ] | [ ] | — |
+| H2 | L1 폐기된 버전의 진행 중 작업 취소, 닫힌 버전 결과 거부 | `fix/cancel-jobs-on-discard` | [x] | [x] | [x] | [x] | #30 |
 | H3 | L2 AI 이벤트 소비 루프 지수 백오프·로그 축소 | `fix/ai-consumer-backoff` | [ ] | [ ] | [ ] | [ ] | — |
 | H4 | L3 refresh 토큰을 보관 기준 시각 뒤에 삭제 | `fix/refresh-token-retention` | [ ] | [ ] | [ ] | [ ] | — |
 | H5 | C1 인식 중인 초안의 배포 거부(`409 VERSION_NOT_READY`) | `fix/publish-while-recognizing` | [ ] | [ ] | [ ] | [ ] | — |
