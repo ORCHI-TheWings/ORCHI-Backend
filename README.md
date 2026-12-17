@@ -115,8 +115,81 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | (`ORCI_UPLOAD_ALLOWED_CONTENT_TYPES`) | `orci.upload.allowed-content-types` | `image/jpeg,image/png` | 허용 MIME 형식 목록. PDF(`application/pdf`)는 기본 꺼짐(D4) |
 | (`ORCI_UPLOAD_MAX_BYTES`) | `orci.upload.max-bytes` | `15MB` | 이미지 파일 1장당 크기 상한 |
 | (`ORCI_UPLOAD_MAX_PDF_BYTES`) | `orci.upload.max-pdf-bytes` | `50MB` | PDF(`application/pdf`) 파일 크기 상한. PDF를 켠 경우 쪽수 한도(≤ 30쪽)는 업로드 시점이 아니라 인식 단계에서 검사합니다 |
+| `ORCI_AI_ENABLED` | `orci.ai.enabled` | `false` | AI 큐 릴레이·이벤트 소비자·감시 스케줄러 활성화 여부. `false`이면 큐 없이 기동하며 outbox 행만 쌓입니다 |
+| `ORCI_AI_ROUTE` | `orci.ai.route` | `DIRECT` | 인식 경로(`DIRECT`: 인식 큐, `RESTORE`: 복원 큐). MVP는 `DIRECT`만 사용합니다 |
+| `ORCI_AI_SQS_ENDPOINT` | `orci.ai.sqs.endpoint` | `http://localhost:9324` (`compose.yaml`은 비어 있음) | SQS API 큐 브로커 주소. 로컬 JVM(`bootRun`)은 `http://localhost:9324`, 로컬 Compose(`compose.ai-local.yaml`)는 `http://elasticmq:9324`, 배포는 `https://queue.<도메인>`을 씁니다. `compose.yaml`에서는 컨테이너 내부 `localhost`가 앱 자신을 가리키지 않도록 기본 비워 두며 `ORCI_AI_ENABLED=true`일 때 반드시 지정해야 합니다 |
+| `ORCI_AI_SQS_REGION` | `orci.ai.sqs.region` | `us-east-1` | SQS 서명 리전 |
+| `ORCI_AI_SQS_ACCESS_KEY` / `ORCI_AI_SQS_SECRET_KEY` | `orci.ai.sqs.access-key` / `secret-key` | `x` / `x` | SQS 자격 증명 (ElasticMQ는 자격 증명을 검사하지 않습니다) |
+| `ORCI_AI_SQS_API_CALL_TIMEOUT` | `orci.ai.sqs.api-call-timeout` | `30s` | AWS SDK v2 `SqsClient` 전체 API 호출 제한 시간(재시도 포함, `api-call-attempt-timeout` 이상) |
+| `ORCI_AI_SQS_API_CALL_ATTEMPT_TIMEOUT` | `orci.ai.sqs.api-call-attempt-timeout` | `25s` | AWS SDK v2 `SqsClient` 개별 요청 제한 시간 (긴 폴링 `orci.ai.event-wait`보다 커야 합니다) |
+| `ORCI_AI_QUEUE_RESTORATION` | `orci.ai.queues.restoration` | `orci-restoration-requests` | 복원 요청 큐 이름 |
+| `ORCI_AI_QUEUE_RECOGNITION` | `orci.ai.queues.recognition` | `orci-recognition-requests` | 인식 요청 큐 이름 |
+| `ORCI_AI_QUEUE_EVENTS` | `orci.ai.queues.events` | `orci-job-events` | 워커 이벤트 큐 이름 |
+| `ORCI_AI_RELAY_INTERVAL` | `orci.ai.relay-interval` | `1s` | outbox 릴레이 주기 |
+| `ORCI_AI_RELAY_BACKOFF_INITIAL` | `orci.ai.relay-backoff-initial` | `2s` | 입력 준비 일시 오류 뒤 행별 지수 백오프 초기 대기 시간 (작업을 실패시키지 않고 행을 미발행으로 유지) |
+| `ORCI_AI_RELAY_BACKOFF_MAX` | `orci.ai.relay-backoff-max` | `1m` | 입력 준비 일시 오류 뒤 행별 지수 백오프 최대 대기 시간 |
+| `ORCI_AI_WATCHDOG_INTERVAL` | `orci.ai.watchdog-interval` | `1m` | 작업 감시 스케줄러(`sweep`) 주기 |
+| `ORCI_AI_EVENT_WAIT` | `orci.ai.event-wait` | `20s` | 이벤트 큐 긴 폴링 대기 시간 (SQS 최대 `20s`) |
+| `ORCI_AI_NOTATION_MAX_BYTES` | `orci.ai.notation-max-bytes` | `10MB` | `notation.json` 읽기 상한 |
 
-예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간은 필요할 때 `.env`에 더합니다.
+예시 값은 [`.env.example`](.env.example)에 있습니다. 토큰 만료 시간과 AI 연동 값은 필요할 때 `.env`에 더합니다.
+
+## AI 연동
+
+인식 작업(`RECOGNITION`)은 outbox 릴레이(`jobs.transport.OutboxRelay`), 이벤트 소비자(`jobs.transport.JobEventConsumer`), 감시 스케줄러(`JobService.sweep`)를 통해 SQS API 큐(`infra.sqs.SqsJobQueue`, AWS SDK v2 `SqsClient`)로 AI 서버와 연동합니다. 기본값은 `orci.ai.enabled=false`이며, 꺼져 있으면 큐 브로커 없이도 앱이 정상 기동하고 제출된 작업은 `job_outbox`에 쌓이기만 합니다.
+
+`OutboxRelay`는 **단일 백엔드 인스턴스** 실행을 전제로 합니다(MVP 배포는 단일 `app` 컨테이너). DB 잠금을 SQS 전송 구간까지 잡지 않도록 `FOR UPDATE SKIP LOCKED` 조회 트랜잭션을 닫은 뒤 전송하고 행마다 짧은 트랜잭션으로 `published_at`을 기록하며, 입력 준비 실패 백오프도 인스턴스 메모리에 둡니다. 여러 인스턴스를 동시에 띄우면 같은 outbox 행이 중복 발행될 수 있으나 Standard SQS 중복 전달과 마찬가지로 `JobService.onEvent`의 `(status, attempt)` 판정이 멱등하게 처리합니다.
+
+### 로컬 실행 (`compose.ai-local.yaml`)
+
+`compose.yaml`에는 배포 구성(PostgreSQL, MinIO, app)만 두고 큐 브로커는 넣지 않으며, `app` 컨테이너의 `ORCI_AI_SQS_ENDPOINT` 기본값은 비워 둡니다(컨테이너 안에서 `localhost`는 앱 자신을 가리키고, AI 연동은 기본 꺼짐). 로컬에서 ElasticMQ(`softwaremill/elasticmq-native:1.7.1`, 포트 `9324`)를 함께 띄우려면 `compose.ai-local.yaml` 오버레이를 씁니다(네트워크 내부 주소 `http://elasticmq:9324`를 자동 설정).
+
+```bash
+# 1) 의존 컨테이너만 띄우고 로컬 JVM으로 실행
+docker compose -f compose.yaml -f compose.ai-local.yaml up -d postgres minio elasticmq
+set -a; source .env; set +a
+ORCI_AI_ENABLED=true ./gradlew bootRun
+
+# 2) 앱 컨테이너까지 함께 실행 (ORCI_AI_ENABLED=true, ORCI_AI_SQS_ENDPOINT=http://elasticmq:9324 자동 적용)
+docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
+```
+
+큐 3개(`orci-restoration-requests`, `orci-recognition-requests`, `orci-job-events`)의 가시성 제한(요청 큐 120초, 이벤트 큐 30초)과 긴 폴링 대기(20초)는 [`deploy/elasticmq/elasticmq.conf`](deploy/elasticmq/elasticmq.conf)에 정의되어 있습니다. ElasticMQ 1.7.1은 설정 파일로 메시지 보관 기간(명세 §6.1의 14일)을 지정하는 옵션을 제공하지 않으므로, 로컬·MVP ElasticMQ에서는 기본 메모리 동작을 따르고 운영 Amazon SQS 전환 시 `MessageRetentionPeriod=1209600`(14일)을 적용합니다.
+
+### 배포 주소와 접근 제한
+
+백엔드 서버와 AI 서버는 서로 다른 서버에 배치하며, 서버 사이 연결은 두 주소로만 엽니다.
+
+- **큐 (`https://queue.<도메인>`)**: AI 서버의 리버스 프록시(Caddy)가 `443`을 받아 내부 ElasticMQ(`9324`)로 전달하고 백엔드 서버의 고정 공인 IP만 허용합니다. 백엔드 배포 환경에서는 `ORCI_AI_ENABLED=true`, `ORCI_AI_SQS_ENDPOINT=https://queue.<도메인>`으로 설정합니다. 프록시 응답 시간 제한은 `ORCI_AI_EVENT_WAIT`(20초)보다 길게 둡니다.
+- **객체 저장소 (`https://storage.<도메인>`)**: 백엔드 서버 MinIO의 외부 주소(`STORAGE_PUBLIC_ENDPOINT`)로 워커가 직접 접속해 원본을 읽고 결과를 씁니다. 워커에는 루트 자격 증명 대신 원본 키 접두사(`scores/*`) 읽기와 `recognition/*` 읽기·쓰기만 허용하는 전용 MinIO 계정을 발급합니다.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::orci/scores/*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": ["arn:aws:s3:::orci/recognition/*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::orci"],
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["scores/*", "recognition/*"]
+        }
+      }
+    }
+  ]
+}
+```
 
 ## 프로젝트 구성
 
@@ -143,8 +216,8 @@ src/main/java/com/thewings/orci/
 ├── score/     Instrument, Score, ScorePart, ScoreVersion, ScoreFile (악보·파트·버전)
 ├── notation/  Measure, MusicElement, Annotation, AccompanimentPart (마디·요소·필기·반주)
 ├── practice/  PracticeSession, PracticeRun, ComprehensiveFeedback, PracticeReport (연습·결과)
-├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler (비동기 작업·outbox·감시)
-└── infra/s3/  S3ObjectStore, StorageProperties, S3StorageConfig (MinIO/S3 어댑터)
+├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler, spi(JobInputSource), transport(JobQueue·OutboxRelay·JobEventConsumer)
+└── infra/     s3(S3ObjectStore), sqs(SqsJobQueue·AiProperties·릴레이/소비/감시 러너)
 src/main/resources/application.yml       설정
 src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql)
 src/test/java/com/thewings/orci/
@@ -158,7 +231,7 @@ src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Do
 src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
 
-패키지 의존 방향(오른쪽이 왼쪽을 import): `common` ← `security` ← `account` ← `org` ← `score` ← `notation` ← `practice`. `jobs`는 `common`만 import하고 `score`·`notation`·`ops`만 `jobs`를 import합니다. `infra`·`ops`는 아무도 import하지 않습니다. `ArchitectureTest`가 이 규칙을 검사합니다.
+패키지 의존 방향(오른쪽이 왼쪽을 import): `common` ← `security` ← `account` ← `org` ← `score` ← `notation` ← `practice`. `jobs`는 `common`만 import하고 `score`·`notation`·`ops`·`infra`만 `jobs`를 import합니다. `infra`·`ops`는 아무도 import하지 않습니다. `ArchitectureTest`가 이 규칙을 검사합니다.
 
 ## 새 도메인 추가하기
 

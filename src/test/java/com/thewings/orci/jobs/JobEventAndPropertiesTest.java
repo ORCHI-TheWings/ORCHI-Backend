@@ -107,7 +107,7 @@ class JobEventAndPropertiesTest {
   }
 
   @Test
-  void startedEventAllowsNullStartedAtAndForbidsResultOrError() {
+  void startedEventRequiresWorkerVersionAndStartedAtAndForbidsResultOrError() {
     UUID jobId = Ids.next();
     UUID versionId = Ids.next();
 
@@ -119,11 +119,60 @@ class JobEventAndPropertiesTest {
             1,
             JobEventType.STARTED,
             "worker/1.0",
-            null,
+            NOW,
             NOW,
             null,
             null);
-    assertThat(valid.startedAt()).isNull();
+    assertThat(valid.startedAt()).isEqualTo(NOW);
+    assertThat(valid.workerVersion()).isEqualTo("worker/1.0");
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    null,
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("workerVersion");
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    "   ",
+                    NOW,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("workerVersion");
+
+    assertThatThrownBy(
+            () ->
+                new JobEvent(
+                    jobId,
+                    JobType.RECOGNITION,
+                    versionId,
+                    1,
+                    JobEventType.STARTED,
+                    "worker/1.0",
+                    null,
+                    NOW,
+                    null,
+                    null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("startedAt");
 
     assertThatThrownBy(
             () ->
@@ -376,5 +425,36 @@ class JobEventAndPropertiesTest {
               assertThat(context.getBean(JobsProperties.class).clockSkewTolerance())
                   .isEqualTo(Duration.ofMinutes(2));
             });
+  }
+
+  @Test
+  void jobsPropertiesRequiresPositiveRecognitionTimeoutAndDispatchWaitLimit() {
+    for (String invalid : new String[] {"0s", "-1m"}) {
+      propertiesRunner
+          .withPropertyValues(
+              "orci.jobs.max-attempts=3", "orci.jobs.recognition-timeout=" + invalid)
+          .run(
+              context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure())
+                    .rootCause()
+                    .isInstanceOf(BindValidationException.class)
+                    .hasMessageContaining("recognitionTimeout");
+              });
+
+      propertiesRunner
+          .withPropertyValues(
+              "orci.jobs.max-attempts=3",
+              "orci.jobs.retry-delays=",
+              "orci.jobs.dispatch-wait-limit=" + invalid)
+          .run(
+              context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure())
+                    .rootCause()
+                    .isInstanceOf(BindValidationException.class)
+                    .hasMessageContaining("dispatchWaitLimit");
+              });
+    }
   }
 }

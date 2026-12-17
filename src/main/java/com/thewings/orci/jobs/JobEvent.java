@@ -8,18 +8,17 @@ import java.util.UUID;
  * Worker lifecycle event delivered to {@link JobService#onEvent(JobEvent)}.
  *
  * <p>Validates required fields per {@link JobEventType} at construction time (AI integration
- * specification section 5.2): {@code FAILED} events require {@code error} (and no {@code result}),
- * {@code SUCCEEDED} events require {@code result} (and no {@code error}), and {@code STARTED}
- * events carry neither. {@code startedAt} may be {@code null} and defaults to the backend clock
- * when applied.
+ * specification section 5.2): {@code workerVersion} and {@code startedAt} are required on every
+ * event, {@code FAILED} events require {@code error} (and no {@code result}), {@code SUCCEEDED}
+ * events require {@code result} (and no {@code error}), and {@code STARTED} events carry neither.
  *
  * @param jobId target job identifier
  * @param jobType expected job type
  * @param versionId target score version
  * @param attempt 1-based attempt number reported by the worker
  * @param eventType event kind ({@code STARTED}, {@code SUCCEEDED}, {@code FAILED})
- * @param workerVersion worker version string
- * @param startedAt timestamp when the worker started this attempt, or {@code null}
+ * @param workerVersion non-blank worker version string
+ * @param startedAt timestamp when the worker started this attempt
  * @param occurredAt timestamp when the worker produced the event
  * @param result type-specific result payload (required on {@code SUCCEEDED}, {@code null}
  *     otherwise)
@@ -54,8 +53,11 @@ public record JobEvent(
     if (eventType == null) {
       throw new IllegalArgumentException("eventType must not be null");
     }
-    if (workerVersion != null && workerVersion.isBlank()) {
+    if (workerVersion == null || workerVersion.isBlank()) {
       throw new IllegalArgumentException("workerVersion must not be blank");
+    }
+    if (startedAt == null) {
+      throw new IllegalArgumentException("startedAt must not be null");
     }
     switch (eventType) {
       case STARTED -> {

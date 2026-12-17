@@ -1,6 +1,7 @@
 package com.thewings.orci.jobs;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.thewings.orci.common.id.Ids;
 import com.thewings.orci.support.AuthFixtures;
@@ -286,15 +287,19 @@ class JobEventHandlingIT extends IntegrationTestBase {
             new FailureCall(invalidResultJob.getId(), "result_invalid"));
   }
 
-  /** STARTED with null startedAt fills startedAt from clock so watchdog sweep can time it out. */
+  /** STARTED without startedAt is rejected by JobEvent; valid startedAt is timed out by sweep. */
   @Test
-  void startedEventWithoutStartedAtDefaultsToClockAndIsTimedOutBySweep() {
+  void startedEventRequiresStartedAtAndValidStartedAtIsTimedOutBySweep() {
     Account leader = auth.newAccount("started-null-leader");
     UUID versionId = createDraftVersion(leader);
     ProcessingJob job = jobService.submit(JobType.RECOGNITION, versionId, null);
 
+    assertThatThrownBy(() -> startedEvent(job.getId(), versionId, 1, null, NOW, WORKER_VERSION))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("startedAt");
+
     assertThat(
-            jobService.onEvent(startedEvent(job.getId(), versionId, 1, null, NOW, WORKER_VERSION)))
+            jobService.onEvent(startedEvent(job.getId(), versionId, 1, NOW, NOW, WORKER_VERSION)))
         .isEqualTo(EventResult.APPLIED);
     JobView running = JobView.of(jobService.get(job.getId()));
     assertThat(running.status()).isEqualTo(JobStatus.RUNNING);

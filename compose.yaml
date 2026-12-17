@@ -51,7 +51,7 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-orci}
       DB_USER: ${DB_USER:-orci}
       DB_PASSWORD: ${DB_PASSWORD:-orci}
-      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
       STORAGE_ENDPOINT: http://minio:9000
@@ -61,6 +61,20 @@ services:
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY in .env}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY in .env}
       STORAGE_URL_TTL: ${STORAGE_URL_TTL:-10m}
+      ORCI_AI_ENABLED: ${ORCI_AI_ENABLED:-false}
+      ORCI_AI_ROUTE: ${ORCI_AI_ROUTE:-DIRECT}
+      # Default empty inside the container (AI is off by default; localhost would target app itself).
+      # Local overlay sets http://elasticmq:9324 (compose.ai-local.yaml); deployment sets https://queue.<domain>.
+      ORCI_AI_SQS_ENDPOINT: ${ORCI_AI_SQS_ENDPOINT:-}
+      ORCI_AI_SQS_REGION: ${ORCI_AI_SQS_REGION:-us-east-1}
+      ORCI_AI_SQS_ACCESS_KEY: ${ORCI_AI_SQS_ACCESS_KEY:-x}
+      ORCI_AI_SQS_SECRET_KEY: ${ORCI_AI_SQS_SECRET_KEY:-x}
+      ORCI_AI_QUEUE_RESTORATION: ${ORCI_AI_QUEUE_RESTORATION:-orci-restoration-requests}
+      ORCI_AI_QUEUE_RECOGNITION: ${ORCI_AI_QUEUE_RECOGNITION:-orci-recognition-requests}
+      ORCI_AI_QUEUE_EVENTS: ${ORCI_AI_QUEUE_EVENTS:-orci-job-events}
+      ORCI_AI_RELAY_INTERVAL: ${ORCI_AI_RELAY_INTERVAL:-1s}
+      ORCI_AI_WATCHDOG_INTERVAL: ${ORCI_AI_WATCHDOG_INTERVAL:-1m}
+      ORCI_AI_EVENT_WAIT: ${ORCI_AI_EVENT_WAIT:-20s}
 
 volumes:
   postgres-data:
