@@ -96,8 +96,9 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
   }
 
   /**
-   * AT-81: file registration -> outbox relay -> FakeWorker -> event consumer -> measures loaded,
-   * including retryable attempt-1 failure with delayed retry and failed-attempt prefix cleanup.
+   * AT-81 / hardening AT-13: file registration -> outbox relay -> FakeWorker -> event consumer ->
+   * measures loaded with {@code scorePartId} matching {@code payload.parts[]}, including retryable
+   * attempt-1 failure with delayed retry and failed-attempt prefix cleanup.
    */
   @Test
   void fileRegistrationToRecognizedMeasures() throws Exception {
@@ -105,13 +106,13 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
     UUID groupId = org.createOrchestra(leader, "AT81-" + Ids.next());
 
     UUID s1 = scores.createScore(leader, groupId, "Score1");
-    scores.createScorePart(leader, s1, "Violin I");
-    scores.createScorePart(leader, s1, "Violin II");
+    UUID s1Part1 = scores.createScorePart(leader, s1, "Violin I");
+    UUID s1Part2 = scores.createScorePart(leader, s1, "Violin II");
     UUID v1 = createDraft(leader, s1);
 
     UUID s2 = scores.createScore(leader, groupId, "Score2");
-    scores.createScorePart(leader, s2, "Flute I");
-    scores.createScorePart(leader, s2, "Flute II");
+    UUID s2Part1 = scores.createScorePart(leader, s2, "Flute I");
+    UUID s2Part2 = scores.createScorePart(leader, s2, "Flute II");
     UUID v2 = createDraft(leader, s2);
 
     try (FakeWorker worker = new FakeWorker(jobQueue, storage, objectMapper)) {
@@ -127,11 +128,15 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       assertThat(j1.getAttempt()).isEqualTo(1);
       assertThat(j1.getWorkerVersion()).isEqualTo(FakeWorker.WORKER_VERSION);
 
+      List<UUID> v1RequestPartIds = worker.receivedPartIds(v1);
+      assertThat(v1RequestPartIds).containsExactly(s1Part1, s1Part2);
+
       int v1NotationMeasures = countMeasuresInStoredNotation(j1.getResultRef());
       assertThat(v1NotationMeasures).isPositive();
       JsonNode v1Measures = getMeasures(leader, v1);
       assertThat(v1Measures.isArray()).isTrue();
       assertThat(v1Measures).hasSize(v1NotationMeasures);
+      assertMeasuresMappedToRequestParts(v1Measures, v1RequestPartIds);
 
       // 3. V2 fails on attempt 1 (retryable) -> retried after >= 1s -> succeeds on attempt 2.
       worker.failFirstAttemptFor(v2);
@@ -155,14 +160,39 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       assertThat(Duration.between(firstFailureSent, v2Attempts.get(1).receivedAt()))
           .isGreaterThanOrEqualTo(Duration.ofSeconds(1));
 
+      List<UUID> v2RequestPartIds = worker.receivedPartIds(v2);
+      assertThat(v2RequestPartIds).containsExactly(s2Part1, s2Part2);
+
       int v2NotationMeasures = countMeasuresInStoredNotation(j2.getResultRef());
       assertThat(v2NotationMeasures).isPositive();
       JsonNode v2Measures = getMeasures(leader, v2);
       assertThat(v2Measures).hasSize(v2NotationMeasures);
+      assertMeasuresMappedToRequestParts(v2Measures, v2RequestPartIds);
     }
 
     // All three queues have 0 visible and 0 in-flight messages once processing finishes.
     awaitAllQueuesEmpty(Duration.ofSeconds(5));
+  }
+
+  private static void assertMeasuresMappedToRequestParts(
+      JsonNode measuresJson, List<UUID> requestPartIds) {
+    assertThat(requestPartIds).hasSize(2);
+    int part0Count = 0;
+    int part1Count = 0;
+    for (JsonNode measure : measuresJson) {
+      String stableKey = measure.get("stableKey").asString();
+      UUID scorePartId = UUID.fromString(measure.get("scorePartId").asString());
+      if (stableKey.startsWith("m-0-")) {
+        assertThat(scorePartId).isEqualTo(requestPartIds.get(0));
+        part0Count++;
+      } else {
+        assertThat(stableKey).startsWith("m-1-");
+        assertThat(scorePartId).isEqualTo(requestPartIds.get(1));
+        part1Count++;
+      }
+    }
+    assertThat(part0Count).isEqualTo(3);
+    assertThat(part1Count).isEqualTo(3);
   }
 
   private int countMeasuresInStoredNotation(String resultPrefix) {

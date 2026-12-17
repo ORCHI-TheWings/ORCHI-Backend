@@ -637,6 +637,77 @@ class OutboxRelayIT extends IntegrationTestBase {
     jobQueue.delete(QueueRole.RECOGNITION, recovered.get(0).receiptHandle());
   }
 
+  /**
+   * Hardening AT-10: a RECOGNITION JobRequest carries {@code payload.parts} ordered by {@code
+   * ScorePart} ID ascending while preserving {@code payload.mode}, {@code sources} and {@code
+   * output}.
+   */
+  @Test
+  void requestCarriesPartSnapshot() throws Exception {
+    Account leader = auth.newAccount("hardening-at10-leader");
+    UUID groupId = org.createOrchestra(leader, "HardeningAT10-" + Ids.next());
+    UUID scoreId = scores.createScore(leader, groupId, "PartSnapshotScore");
+    UUID p1 = scores.createScorePart(leader, scoreId, "Flute");
+    UUID p2 = scores.createScorePart(leader, scoreId, "Violin");
+    assertThat(p1.compareTo(p2)).isLessThan(0);
+    UUID versionId = createDraft(leader, scoreId);
+
+    registerPng(leader, versionId, 1024);
+    ScoreFile file = scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId).get(0);
+    ProcessingJob job = jobService.latest(JobType.RECOGNITION, versionId).orElseThrow();
+
+    OutboxRelay relay = relayFor(AiRoute.DIRECT, jobQueue);
+    assertThat(relay.relayOnce()).isEqualTo(1);
+
+    List<QueueMessage> messages = jobQueue.receive(QueueRole.RECOGNITION, 10, Duration.ZERO);
+    assertThat(messages).hasSize(1);
+    assertThat(jobQueue.receive(QueueRole.RESTORATION, 10, Duration.ZERO)).isEmpty();
+
+    JsonNode body = objectMapper.readTree(messages.get(0).body());
+    assertThat(body.get("schemaVersion").intValue()).isEqualTo(2);
+    assertThat(body.get("jobId").asString()).isEqualTo(job.getId().toString());
+    assertThat(body.get("jobType").asString()).isEqualTo("RECOGNITION");
+    assertThat(body.get("versionId").asString()).isEqualTo(versionId.toString());
+    assertThat(body.get("attempt").intValue()).isEqualTo(1);
+
+    JsonNode payload = body.get("payload");
+    assertThat(payload.get("mode").asString()).isEqualTo("DIRECT");
+
+    JsonNode sources = payload.get("sources");
+    assertThat(sources.isArray()).isTrue();
+    assertThat(sources).hasSize(1);
+    JsonNode source = sources.get(0);
+    assertThat(source.get("fileId").asString()).isEqualTo(file.getId().toString());
+    assertThat(source.get("fileOrder").intValue()).isEqualTo(0);
+    assertThat(source.get("bucket").asString()).isEqualTo("orci");
+    assertThat(source.get("key").asString()).isEqualTo(file.getFileUri());
+    assertThat(source.get("contentType").asString()).isEqualTo("image/png");
+    assertThat(source.get("byteSize").longValue()).isEqualTo(1024L);
+
+    JsonNode output = payload.get("output");
+    assertThat(output.get("bucket").asString()).isEqualTo("orci");
+    assertThat(output.get("prefix").asString())
+        .isEqualTo("recognition/" + versionId + "/" + job.getId() + "/1/");
+
+    JsonNode parts = payload.get("parts");
+    assertThat(parts.isArray()).isTrue();
+    assertThat(parts).hasSize(2);
+
+    JsonNode part0 = parts.get(0);
+    assertThat(part0.size()).isEqualTo(3);
+    assertThat(part0.get("partIndex").intValue()).isEqualTo(0);
+    assertThat(part0.get("scorePartId").asString()).isEqualTo(p1.toString());
+    assertThat(part0.get("name").asString()).isEqualTo("Flute");
+
+    JsonNode part1 = parts.get(1);
+    assertThat(part1.size()).isEqualTo(3);
+    assertThat(part1.get("partIndex").intValue()).isEqualTo(1);
+    assertThat(part1.get("scorePartId").asString()).isEqualTo(p2.toString());
+    assertThat(part1.get("name").asString()).isEqualTo("Violin");
+
+    jobQueue.delete(QueueRole.RECOGNITION, messages.get(0).receiptHandle());
+  }
+
   private void assertFailedAndHandled(UUID jobId, String expectedErrorCode) {
     ProcessingJob job = jobService.get(jobId);
     assertThat(job.getStatus()).isEqualTo(JobStatus.FAILED);

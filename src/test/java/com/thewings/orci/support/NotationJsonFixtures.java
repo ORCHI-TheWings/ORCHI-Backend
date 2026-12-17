@@ -1,10 +1,12 @@
 package com.thewings.orci.support;
 
+import com.thewings.orci.common.id.Ids;
 import com.thewings.orci.notation.ElementType;
 import com.thewings.orci.notation.RecognitionStatus;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,24 +44,56 @@ public final class NotationJsonFixtures {
   private NotationJsonFixtures() {}
 
   /**
-   * Builds the canonical two-part section 5.5 {@code notation.json} without {@code layout}: 2
-   * parts, 3 measures per part (6 total), 10 elements total with 1 {@code UNCERTAIN}, and {@code
-   * sourcePosition = {"fileOrder": 0, "bbox": null}} on every element.
+   * Builds the canonical two-part section 5.5 {@code notation.json} without {@code layout}: 2 parts
+   * (with synthetic {@code scorePartId} UUIDs), 3 measures per part (6 total), 10 elements total
+   * with 1 {@code UNCERTAIN}, and {@code sourcePosition = {"fileOrder": 0, "bbox": null}} on every
+   * element.
    */
   public static Artifact twoPartStandard(UUID jobId, UUID versionId, UUID fileId) {
     return build(jobId, versionId, fileId, 2);
   }
 
   /**
-   * Builds a section 5.5 {@code notation.json} with {@code partCount} parts (3 measures and 5
-   * elements per part; 1 {@code UNCERTAIN} element in part 0), without {@code layout}.
+   * Builds the canonical two-part section 5.5 {@code notation.json} bound to explicit {@code
+   * part1Id} and {@code part2Id}: 2 parts, 3 measures per part (6 total), 10 elements total with 1
+   * {@code UNCERTAIN}, and {@code sourcePosition = {"fileOrder": 0, "bbox": null}} on every
+   * element.
+   */
+  public static Artifact twoPartStandard(
+      UUID jobId, UUID versionId, UUID fileId, UUID part1Id, UUID part2Id) {
+    Objects.requireNonNull(part1Id, "part1Id");
+    Objects.requireNonNull(part2Id, "part2Id");
+    return build(jobId, versionId, fileId, List.of(part1Id, part2Id));
+  }
+
+  /**
+   * Builds a section 5.5 {@code notation.json} with {@code partCount} parts using synthetic {@code
+   * scorePartId} UUIDs (3 measures and 5 elements per part; 1 {@code UNCERTAIN} element in part 0),
+   * without {@code layout}.
    */
   public static Artifact build(UUID jobId, UUID versionId, UUID fileId, int partCount) {
+    if (partCount < 1) {
+      throw new IllegalArgumentException("partCount must be >= 1");
+    }
+    List<UUID> syntheticPartIds = new ArrayList<>(partCount);
+    for (int i = 0; i < partCount; i++) {
+      syntheticPartIds.add(Ids.next());
+    }
+    return build(jobId, versionId, fileId, syntheticPartIds);
+  }
+
+  /**
+   * Builds a section 5.5 {@code notation.json} with one part per entry in {@code scorePartIds} (3
+   * measures and 5 elements per part; 1 {@code UNCERTAIN} element in part 0), without {@code
+   * layout}.
+   */
+  public static Artifact build(UUID jobId, UUID versionId, UUID fileId, List<UUID> scorePartIds) {
     Objects.requireNonNull(jobId, "jobId");
     Objects.requireNonNull(versionId, "versionId");
     Objects.requireNonNull(fileId, "fileId");
-    if (partCount < 1) {
-      throw new IllegalArgumentException("partCount must be >= 1");
+    Objects.requireNonNull(scorePartIds, "scorePartIds");
+    if (scorePartIds.isEmpty()) {
+      throw new IllegalArgumentException("scorePartIds must not be empty");
     }
 
     ObjectNode root = MAPPER.createObjectNode();
@@ -79,9 +113,12 @@ public final class NotationJsonFixtures {
     int elementCount = 0;
     int uncertainCount = 0;
 
-    for (int partIndex = 0; partIndex < partCount; partIndex++) {
+    for (int partIndex = 0; partIndex < scorePartIds.size(); partIndex++) {
+      UUID scorePartId =
+          Objects.requireNonNull(scorePartIds.get(partIndex), "scorePartIds[" + partIndex + "]");
       ObjectNode part = parts.addObject();
       part.put("partIndex", partIndex);
+      part.put("scorePartId", scorePartId.toString());
       part.put("name", "Part " + (partIndex + 1));
       ArrayNode measures = part.putArray("measures");
 
@@ -138,7 +175,7 @@ public final class NotationJsonFixtures {
       }
     }
 
-    Summary summary = new Summary(partCount, measureCount, elementCount, uncertainCount);
+    Summary summary = new Summary(scorePartIds.size(), measureCount, elementCount, uncertainCount);
     return fromNode(root, summary);
   }
 
@@ -178,6 +215,9 @@ public final class NotationJsonFixtures {
     for (PartInput partInput : partInputs) {
       ObjectNode part = parts.addObject();
       part.put("partIndex", partInput.partIndex());
+      if (partInput.scorePartId() != null) {
+        part.put("scorePartId", partInput.scorePartId().toString());
+      }
       if (partInput.name() == null) {
         part.putNull("name");
       } else {
@@ -376,7 +416,14 @@ public final class NotationJsonFixtures {
   }
 
   /** Input specification for one part in {@link #fromParts}. */
-  public record PartInput(int partIndex, String name, List<MeasureInput> measures) {}
+  public record PartInput(
+      int partIndex, UUID scorePartId, String name, List<MeasureInput> measures) {
+
+    /** Creates a part input without {@code scorePartId} (for negative contract tests). */
+    public PartInput(int partIndex, String name, List<MeasureInput> measures) {
+      this(partIndex, null, name, measures);
+    }
+  }
 
   /** Input specification for one measure in {@link #fromParts}. */
   public record MeasureInput(

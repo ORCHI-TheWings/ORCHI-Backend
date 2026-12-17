@@ -169,14 +169,25 @@ public class RecognitionResultHandler implements JobResultHandler {
           "Recognized part count %d does not match score part count %d"
               .formatted(parsed.parts().size(), existingParts.size()));
     }
+    Set<UUID> existingPartIds = new HashSet<>(existingParts.size());
+    for (ScorePart existingPart : existingParts) {
+      existingPartIds.add(existingPart.getId());
+    }
+    for (ParsedPart parsedPart : parsed.parts()) {
+      if (!existingPartIds.contains(parsedPart.scorePartId())) {
+        throw new ResultInvalidException(
+            "Recognized scorePartId %s does not belong to score %s"
+                .formatted(parsedPart.scorePartId(), scoreId));
+      }
+    }
 
     // Structurally verify every distinct jsonb payload with PostgreSQL on the same transaction's
     // connection under a JDBC savepoint so a DB jsonb rejection never aborts the outer tx or
     // acquires a second pooled connection.
     verifyJsonbValuesOnCurrentConnection(parsed.distinctJsonbValues());
 
-    // All validation passed; persist measures and elements in file order.
-    persistNotation(job.versionId(), existingParts, parsed);
+    // All validation passed; persist measures and elements mapped by scorePartId.
+    persistNotation(job.versionId(), parsed);
 
     // Delete failed prior attempt prefixes after transaction commit (SG16).
     List<String> failedPrefixes = new ArrayList<>();
@@ -299,6 +310,8 @@ public class RecognitionResultHandler implements JobResultHandler {
     }
 
     List<ParsedPart> parsedParts = new ArrayList<>(partsNode.size());
+    Set<Integer> seenPartIndices = new HashSet<>(partsNode.size());
+    Set<UUID> seenScorePartIds = new HashSet<>(partsNode.size());
     Set<String> seenElementKeys = new HashSet<>();
     Set<String> distinctJsonbValues = new LinkedHashSet<>();
     int totalMeasures = 0;
@@ -312,10 +325,19 @@ public class RecognitionResultHandler implements JobResultHandler {
             "notation.json parts[%d] must be an object".formatted(partOrdinal));
       }
       int partIndex = requireJsonInt(partNode, "partIndex");
-      if (partIndex != partOrdinal) {
+      if (partIndex < 0 || partIndex >= partsNode.size()) {
         throw new ResultInvalidException(
-            "notation.json parts[%d].partIndex expected %d but was %d"
-                .formatted(partOrdinal, partOrdinal, partIndex));
+            "notation.json parts[%d].partIndex must be in 0..%d but was %d"
+                .formatted(partOrdinal, partsNode.size() - 1, partIndex));
+      }
+      if (!seenPartIndices.add(partIndex)) {
+        throw new ResultInvalidException(
+            "Duplicate partIndex %d in notation.json parts[]".formatted(partIndex));
+      }
+      UUID scorePartId = requireJsonUuid(partNode, "scorePartId");
+      if (!seenScorePartIds.add(scorePartId)) {
+        throw new ResultInvalidException(
+            "Duplicate scorePartId %s in notation.json parts[]".formatted(scorePartId));
       }
 
       JsonNode measuresNode = partNode.get("measures");
@@ -436,7 +458,7 @@ public class RecognitionResultHandler implements JobResultHandler {
         totalMeasures++;
       }
 
-      parsedParts.add(new ParsedPart(partIndex, parsedMeasures));
+      parsedParts.add(new ParsedPart(partIndex, scorePartId, parsedMeasures));
     }
 
     if (parsedParts.size() != expectedSummary.partCount()
@@ -553,13 +575,12 @@ public class RecognitionResultHandler implements JobResultHandler {
     return sql.toString();
   }
 
-  private void persistNotation(
-      UUID versionId, List<ScorePart> existingParts, ParsedNotation parsed) {
+  private void persistNotation(UUID versionId, ParsedNotation parsed) {
     List<Measure> measureEntities = new ArrayList<>();
     List<MusicElement> elementEntities = new ArrayList<>();
 
     for (ParsedPart part : parsed.parts()) {
-      UUID scorePartId = existingParts.get(part.partIndex()).getId();
+      UUID scorePartId = part.scorePartId();
       for (ParsedMeasure parsedMeasure : part.measures()) {
         Measure measure =
             new Measure(
@@ -934,7 +955,7 @@ public class RecognitionResultHandler implements JobResultHandler {
 
   private record ParsedNotation(List<ParsedPart> parts, List<String> distinctJsonbValues) {}
 
-  private record ParsedPart(int partIndex, List<ParsedMeasure> measures) {}
+  private record ParsedPart(int partIndex, UUID scorePartId, List<ParsedMeasure> measures) {}
 
   private record ParsedMeasure(
       String stableKey, String displayNumber, int playOrder, List<ParsedElement> elements) {}

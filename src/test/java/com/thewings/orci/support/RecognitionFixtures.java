@@ -266,7 +266,8 @@ public final class RecognitionFixtures {
                 measureSpec.playOrder(),
                 elementInputs));
       }
-      partInputs.add(new PartInput(partIndex, scorePart.getPartName(), measureInputs));
+      partInputs.add(
+          new PartInput(partIndex, scorePart.getId(), scorePart.getPartName(), measureInputs));
     }
     return partInputs;
   }

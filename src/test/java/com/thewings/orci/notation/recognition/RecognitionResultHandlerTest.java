@@ -365,12 +365,16 @@ class RecognitionResultHandlerTest {
   @Test
   void acceptsValidBboxAndSixDecimalBeatOffsetInAscendingOrder() {
     final UUID scoreId = Ids.next();
+    ScorePart part1 = new ScorePart(scoreId, null, "Part 1");
+    ScorePart part2 = new ScorePart(scoreId, null, "Part 2");
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
     UUID fileId = Ids.next();
     final JobView job = runningJob(jobId, versionId, 1);
     final String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
-    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+    Artifact base =
+        NotationJsonFixtures.twoPartStandard(
+            jobId, versionId, fileId, part1.getId(), part2.getId());
 
     ObjectNode valid = NotationJsonFixtures.parseObject(base.bytes());
     ObjectNode firstMeasure = (ObjectNode) valid.get("parts").get(0).get("measures").get(0);
@@ -393,10 +397,7 @@ class RecognitionResultHandlerTest {
     Artifact artifact = NotationJsonFixtures.fromNode(valid, base.summary());
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(artifact.bytes());
     when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
-    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
-        .thenReturn(
-            List.of(
-                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2));
 
     handler.apply(
         job, new JobOutcome(prefix, "worker/1.0", artifact.toEventResult("orci", prefix)));
@@ -539,12 +540,16 @@ class RecognitionResultHandlerTest {
   @Test
   void rejectsNullResultRefDuplicateJsonKeysAndDatabaseJsonbRejection() throws Exception {
     final UUID scoreId = Ids.next();
+    ScorePart part1 = new ScorePart(scoreId, null, "Part 1");
+    ScorePart part2 = new ScorePart(scoreId, null, "Part 2");
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
     UUID fileId = Ids.next();
     JobView job = runningJob(jobId, versionId, 1);
     String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
-    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+    Artifact base =
+        NotationJsonFixtures.twoPartStandard(
+            jobId, versionId, fileId, part1.getId(), part2.getId());
 
     // 1. Null resultRef rejected immediately
     Map<String, Object> validResult = base.toEventResult("orci", prefix);
@@ -564,10 +569,7 @@ class RecognitionResultHandlerTest {
     // ResultInvalidException
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
     when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
-    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
-        .thenReturn(
-            List.of(
-                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2));
     when(preparedStatement.executeQuery())
         .thenThrow(new SQLException("ERROR: value overflows numeric format", "22003"));
 
@@ -583,20 +585,21 @@ class RecognitionResultHandlerTest {
   @Test
   void propagatesTransientDbErrorsAndConvertsSqlState22DataExceptions() throws Exception {
     final UUID scoreId = Ids.next();
+    ScorePart part1 = new ScorePart(scoreId, null, "Part 1");
+    ScorePart part2 = new ScorePart(scoreId, null, "Part 2");
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
     UUID fileId = Ids.next();
     final JobView job = runningJob(jobId, versionId, 1);
     final String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
-    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+    Artifact base =
+        NotationJsonFixtures.twoPartStandard(
+            jobId, versionId, fileId, part1.getId(), part2.getId());
     final Map<String, Object> validResult = base.toEventResult("orci", prefix);
 
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
     when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
-    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
-        .thenReturn(
-            List.of(
-                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2));
 
     // 1. Transient connection failure -> propagates CannotGetJdbcConnectionException
     doThrow(new SQLException("pool exhausted", "08001")).when(dataSource).getConnection();
@@ -650,20 +653,21 @@ class RecognitionResultHandlerTest {
   @Test
   void reusesTransactionBoundConnectionWithoutAcquiringSecondConnection() throws Exception {
     final UUID scoreId = Ids.next();
+    ScorePart part1 = new ScorePart(scoreId, null, "Part 1");
+    ScorePart part2 = new ScorePart(scoreId, null, "Part 2");
     UUID versionId = Ids.next();
     UUID jobId = Ids.next();
     UUID fileId = Ids.next();
     final JobView job = runningJob(jobId, versionId, 1);
     String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
-    Artifact base = NotationJsonFixtures.twoPartStandard(jobId, versionId, fileId);
+    Artifact base =
+        NotationJsonFixtures.twoPartStandard(
+            jobId, versionId, fileId, part1.getId(), part2.getId());
     final Map<String, Object> validResult = base.toEventResult("orci", prefix);
 
     when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(base.bytes());
     when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
-    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId))
-        .thenReturn(
-            List.of(
-                new ScorePart(scoreId, null, "Part 1"), new ScorePart(scoreId, null, "Part 2")));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2));
 
     DataSource strictBoundDataSource = mock(DataSource.class);
     RecognitionResultHandler boundHandler =
@@ -784,6 +788,82 @@ class RecognitionResultHandlerTest {
         .hasMessageContaining("SUPERSEDED");
 
     verifyNoInteractions(objectStore, measures, elements);
+  }
+
+  @Test
+  void validatesScorePartIdAndPartIndexInParts() {
+    UUID scoreId = Ids.next();
+    ScorePart part1 = new ScorePart(scoreId, null, "Flute");
+    ScorePart part2 = new ScorePart(scoreId, null, "Violin");
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    UUID fileId = Ids.next();
+    final JobView job = runningJob(jobId, versionId, 1);
+    final String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base =
+        NotationJsonFixtures.twoPartStandard(
+            jobId, versionId, fileId, part1.getId(), part2.getId());
+    when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2));
+
+    // 1. Missing scorePartId on second part
+    ObjectNode missingPartId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) missingPartId.get("parts").get(1)).remove("scorePartId");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(missingPartId, base.summary()));
+
+    // 2. Null scorePartId
+    ObjectNode nullPartId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) nullPartId.get("parts").get(0)).putNull("scorePartId");
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(nullPartId, base.summary()));
+
+    // 3. Non-UUID scorePartId
+    ObjectNode malformedPartId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) malformedPartId.get("parts").get(0)).put("scorePartId", "not-a-uuid");
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(malformedPartId, base.summary()));
+
+    // 4. Duplicate scorePartId
+    ObjectNode duplicatePartId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) duplicatePartId.get("parts").get(1)).put("scorePartId", part1.getId().toString());
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(duplicatePartId, base.summary()));
+
+    // 5. Foreign scorePartId not belonging to score
+    ObjectNode foreignPartId = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) foreignPartId.get("parts").get(1)).put("scorePartId", Ids.next().toString());
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(foreignPartId, base.summary()));
+
+    // 6. partIndex out of range (negative / >= n) and duplicate partIndex
+    ObjectNode negativePartIndex = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) negativePartIndex.get("parts").get(0)).put("partIndex", -1);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(negativePartIndex, base.summary()));
+
+    ObjectNode highPartIndex = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) highPartIndex.get("parts").get(1)).put("partIndex", 2);
+    assertInvalidMutation(
+        job, prefix, NotationJsonFixtures.fromNode(highPartIndex, base.summary()));
+
+    ObjectNode dupPartIndex = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) dupPartIndex.get("parts").get(1)).put("partIndex", 0);
+    assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(dupPartIndex, base.summary()));
+
+    // 7. Non-sequential distinct partIndex [1, 0] with swapped scorePartIds is accepted
+    ObjectNode swapped = NotationJsonFixtures.parseObject(base.bytes());
+    ((ObjectNode) swapped.get("parts").get(0)).put("partIndex", 1);
+    ((ObjectNode) swapped.get("parts").get(0)).put("scorePartId", part2.getId().toString());
+    ((ObjectNode) swapped.get("parts").get(1)).put("partIndex", 0);
+    ((ObjectNode) swapped.get("parts").get(1)).put("scorePartId", part1.getId().toString());
+    Artifact validSwapped = NotationJsonFixtures.fromNode(swapped, base.summary());
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong()))
+        .thenReturn(validSwapped.bytes());
+
+    handler.apply(
+        job, new JobOutcome(prefix, "worker/1.0", validSwapped.toEventResult("orci", prefix)));
+    verify(measures).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
+    verify(elements).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
   }
 
   @Test

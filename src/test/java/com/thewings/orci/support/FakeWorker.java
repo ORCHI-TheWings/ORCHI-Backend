@@ -50,6 +50,8 @@ public final class FakeWorker implements AutoCloseable {
   private final Set<UUID> failFirstAttemptVersions = ConcurrentHashMap.newKeySet();
   private final ConcurrentHashMap<UUID, CopyOnWriteArrayList<ReceivedAttempt>> receivedByVersion =
       new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<UUID, List<UUID>> receivedPartIdsByVersion =
+      new ConcurrentHashMap<>();
   private final ConcurrentHashMap<UUID, Instant> firstFailureSentAt = new ConcurrentHashMap<>();
   private final AtomicBoolean running = new AtomicBoolean(false);
   private volatile Thread thread;
@@ -70,6 +72,15 @@ public final class FakeWorker implements AutoCloseable {
   public List<ReceivedAttempt> receivedAttempts(UUID versionId) {
     CopyOnWriteArrayList<ReceivedAttempt> list = receivedByVersion.get(versionId);
     return list == null ? List.of() : List.copyOf(list);
+  }
+
+  /**
+   * Returns the {@code scorePartId} list carried by {@code payload.parts[]} in the most recently
+   * received request for {@code versionId}, or an empty list if none was received.
+   */
+  public List<UUID> receivedPartIds(UUID versionId) {
+    List<UUID> ids = receivedPartIdsByVersion.get(versionId);
+    return ids == null ? List.of() : ids;
   }
 
   /** Returns the wall-clock instant when the first-attempt {@code FAILED} event was sent. */
@@ -130,14 +141,17 @@ public final class FakeWorker implements AutoCloseable {
 
     JsonNode payload = root.get("payload");
     final UUID fileId = UUID.fromString(payload.get("sources").get(0).get("fileId").asString());
+    List<RequestPart> requestParts = parseRequestParts(payload.get("parts"));
     JsonNode output = payload.get("output");
     final String outputBucket = output.get("bucket").asString();
-    String outputPrefix = output.get("prefix").asString();
+    final String outputPrefix = output.get("prefix").asString();
 
     Instant receivedWallClock = Instant.now();
     receivedByVersion
         .computeIfAbsent(versionId, unused -> new CopyOnWriteArrayList<>())
         .add(new ReceivedAttempt(attempt, receivedWallClock));
+    receivedPartIdsByVersion.put(
+        versionId, requestParts.stream().map(RequestPart::scorePartId).toList());
 
     Instant startedAt = requestedAt.plusSeconds(1);
 
@@ -164,8 +178,9 @@ public final class FakeWorker implements AutoCloseable {
       return;
     }
 
-    // 3. Produce 2-part notation.json with 0 UNCERTAIN elements and upload all 3 artifacts.
-    Artifact notation = buildTwoPartAllRecognized(jobId, versionId, fileId);
+    // 3. Produce notation.json with 0 UNCERTAIN elements mapped to payload.parts[] and upload all
+    // 3 artifacts.
+    Artifact notation = buildAllRecognized(jobId, versionId, fileId, requestParts);
     NotationJsonFixtures.putAttemptOutputs(storage, outputPrefix, notation);
 
     // 4. Send SUCCEEDED.
@@ -205,10 +220,29 @@ public final class FakeWorker implements AutoCloseable {
     return event;
   }
 
-  private static Artifact buildTwoPartAllRecognized(UUID jobId, UUID versionId, UUID fileId) {
-    List<PartInput> parts = new ArrayList<>(2);
+  private static List<RequestPart> parseRequestParts(JsonNode partsNode) {
+    if (partsNode == null || !partsNode.isArray() || partsNode.isEmpty()) {
+      throw new IllegalStateException("JobRequest payload.parts must be a non-empty array");
+    }
+    List<RequestPart> result = new ArrayList<>(partsNode.size());
+    for (JsonNode partNode : partsNode) {
+      int partIndex = partNode.get("partIndex").intValue();
+      UUID scorePartId = UUID.fromString(partNode.get("scorePartId").asString());
+      String name =
+          partNode.has("name") && !partNode.get("name").isNull()
+              ? partNode.get("name").asString()
+              : "Part " + (partIndex + 1);
+      result.add(new RequestPart(partIndex, scorePartId, name));
+    }
+    return List.copyOf(result);
+  }
+
+  private static Artifact buildAllRecognized(
+      UUID jobId, UUID versionId, UUID fileId, List<RequestPart> requestParts) {
+    List<PartInput> parts = new ArrayList<>(requestParts.size());
     Map<String, Object> sourcePos = Map.of("fileOrder", 0);
-    for (int partIndex = 0; partIndex < 2; partIndex++) {
+    for (RequestPart requestPart : requestParts) {
+      int partIndex = requestPart.partIndex();
       List<MeasureInput> measures = new ArrayList<>(3);
       for (int m = 1; m <= 3; m++) {
         List<ElementInput> elements =
@@ -234,10 +268,12 @@ public final class FakeWorker implements AutoCloseable {
         measures.add(
             new MeasureInput("m-" + partIndex + "-" + m, Integer.toString(m), m, elements));
       }
-      parts.add(new PartInput(partIndex, "Part " + (partIndex + 1), measures));
+      parts.add(new PartInput(partIndex, requestPart.scorePartId(), requestPart.name(), measures));
     }
     return NotationJsonFixtures.fromParts(jobId, versionId, fileId, parts);
   }
+
+  private record RequestPart(int partIndex, UUID scorePartId, String name) {}
 
   /** Record of one request attempt received by {@link FakeWorker}. */
   public record ReceivedAttempt(int attempt, Instant receivedAt) {}

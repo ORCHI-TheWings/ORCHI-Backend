@@ -7,6 +7,11 @@ import com.thewings.orci.jobs.spi.JobInputSource;
 import com.thewings.orci.jobs.transport.JobInputException;
 import com.thewings.orci.score.ScoreFile;
 import com.thewings.orci.score.ScoreFileRepository;
+import com.thewings.orci.score.ScorePart;
+import com.thewings.orci.score.ScorePartRepository;
+import com.thewings.orci.score.ScoreVersionRepository;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,8 +23,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Supplies {@code sources[]} for {@link JobType#RECOGNITION} job requests from registered {@link
- * ScoreFile} rows and their object storage metadata (AI integration specification section 5.1).
+ * Supplies {@code sources[]} and {@code parts[]} for {@link JobType#RECOGNITION} job requests from
+ * registered {@link ScoreFile} and {@link ScorePart} rows and their object storage metadata (AI
+ * integration specification section 5.1, Contract C-C2).
  *
  * <p>Enforces contract 2 preconditions before publishing: exactly one source file, existing object
  * in storage with positive byte size, and {@code image/jpeg} or {@code image/png} content type.
@@ -42,15 +48,21 @@ public class RecognitionInputSource implements JobInputSource {
           "pdf", "application/pdf");
 
   private final ScoreFileRepository scoreFiles;
+  private final ScoreVersionRepository scoreVersions;
+  private final ScorePartRepository scoreParts;
   private final ObjectStore objectStore;
   private final String bucket;
 
-  /** Creates a recognition input source backed by {@code scoreFiles} and {@code objectStore}. */
+  /** Creates a recognition input source backed by score repositories and {@code objectStore}. */
   public RecognitionInputSource(
       ScoreFileRepository scoreFiles,
+      ScoreVersionRepository scoreVersions,
+      ScorePartRepository scoreParts,
       ObjectStore objectStore,
       @Value("${orci.storage.bucket:orci}") String bucket) {
     this.scoreFiles = Objects.requireNonNull(scoreFiles, "scoreFiles");
+    this.scoreVersions = Objects.requireNonNull(scoreVersions, "scoreVersions");
+    this.scoreParts = Objects.requireNonNull(scoreParts, "scoreParts");
     this.objectStore = Objects.requireNonNull(objectStore, "objectStore");
     if (bucket == null || bucket.isBlank()) {
       throw new IllegalArgumentException("bucket must not be blank");
@@ -113,6 +125,24 @@ public class RecognitionInputSource implements JobInputSource {
               + " (contract 2 allows image/jpeg or image/png)");
     }
 
+    UUID scoreId =
+        scoreVersions
+            .findScoreIdById(versionId)
+            .orElseThrow(
+                () ->
+                    new JobInputException(
+                        JobInputException.INVALID_REQUEST, "ScoreVersion not found: " + versionId));
+    List<ScorePart> scorePartList = scoreParts.findByScoreIdOrderByIdAsc(scoreId);
+    List<Map<String, Object>> parts = new ArrayList<>(scorePartList.size());
+    for (int partIndex = 0; partIndex < scorePartList.size(); partIndex++) {
+      ScorePart scorePart = scorePartList.get(partIndex);
+      Map<String, Object> partEntry = new LinkedHashMap<>();
+      partEntry.put("partIndex", partIndex);
+      partEntry.put("scorePartId", scorePart.getId().toString());
+      partEntry.put("name", scorePart.getPartName());
+      parts.add(Collections.unmodifiableMap(partEntry));
+    }
+
     Map<String, Object> entry = new LinkedHashMap<>();
     entry.put("fileId", file.getId().toString());
     entry.put("fileOrder", file.getFileOrder());
@@ -121,7 +151,10 @@ public class RecognitionInputSource implements JobInputSource {
     entry.put("contentType", contentType);
     entry.put("byteSize", info.contentLength());
 
-    return Map.of("sources", List.of(Map.copyOf(entry)));
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("sources", List.of(Collections.unmodifiableMap(entry)));
+    result.put("parts", List.copyOf(parts));
+    return Collections.unmodifiableMap(result);
   }
 
   private static String resolveContentType(String storedContentType, String key) {

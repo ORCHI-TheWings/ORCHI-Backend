@@ -689,8 +689,8 @@ class RetentionPurgeIT extends IntegrationTestBase {
 
     // Draft VX (T-15d) with RECOGNITION job JX succeeding on attempt 2 + leftover attempt 1 object.
     UUID scoreX = scores.createScore(leader, groupId, "AT83-SX");
-    scores.createScorePart(leader, scoreX, "P1");
-    scores.createScorePart(leader, scoreX, "P2");
+    UUID scoreXPart1 = scores.createScorePart(leader, scoreX, "P1");
+    UUID scoreXPart2 = scores.createScorePart(leader, scoreX, "P2");
     UUID vx = versions.createFirstDraft(leader, scoreX);
     ProcessingJob jx = jobService.submit(JobType.RECOGNITION, vx, null);
 
@@ -726,7 +726,8 @@ class RetentionPurgeIT extends IntegrationTestBase {
 
     // Attempt 2: put 3 files under /2/ and SUCCEED.
     String attempt2Prefix = NotationJsonFixtures.attemptPrefix(vx, jx.getId(), 2);
-    Artifact jxNotation = NotationJsonFixtures.twoPartStandard(jx.getId(), vx, Ids.next());
+    Artifact jxNotation =
+        NotationJsonFixtures.twoPartStandard(jx.getId(), vx, Ids.next(), scoreXPart1, scoreXPart2);
     NotationJsonFixtures.putAttemptOutputs(storage, attempt2Prefix, jxNotation);
     assertThat(
             jobService.onEvent(
@@ -753,12 +754,13 @@ class RetentionPurgeIT extends IntegrationTestBase {
 
     // Active version VA with RECOGNITION job JA succeeding on attempt 1 (3 files).
     UUID scoreA = scores.createScore(leader, groupId, "AT83-SA");
-    scores.createScorePart(leader, scoreA, "P1");
-    scores.createScorePart(leader, scoreA, "P2");
+    UUID scoreAPart1 = scores.createScorePart(leader, scoreA, "P1");
+    UUID scoreAPart2 = scores.createScorePart(leader, scoreA, "P2");
     UUID va = versions.createFirstDraft(leader, scoreA);
     ProcessingJob ja = jobService.submit(JobType.RECOGNITION, va, null);
     String jaPrefix = NotationJsonFixtures.attemptPrefix(va, ja.getId(), 1);
-    Artifact jaNotation = NotationJsonFixtures.twoPartStandard(ja.getId(), va, Ids.next());
+    Artifact jaNotation =
+        NotationJsonFixtures.twoPartStandard(ja.getId(), va, Ids.next(), scoreAPart1, scoreAPart2);
     NotationJsonFixtures.putAttemptOutputs(storage, jaPrefix, jaNotation);
     assertThat(
             jobService.onEvent(
