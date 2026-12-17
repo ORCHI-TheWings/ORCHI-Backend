@@ -599,32 +599,36 @@ class JobEventHandlingIT extends IntegrationTestBase {
 
   record FailureCall(UUID jobId, String errorCode) {}
 
-  static final class ConfigurableRecognitionHandler implements JobResultHandler {
+  static final class ConfigurableRecognitionHandler {
 
     private final List<UUID> appliedJobIds = new CopyOnWriteArrayList<>();
     private final List<FailureCall> failedCalls = new CopyOnWriteArrayList<>();
     private final Set<UUID> invalidVersions = ConcurrentHashMap.newKeySet();
     private final Set<UUID> throwingOnFailedVersions = ConcurrentHashMap.newKeySet();
 
-    @Override
-    public JobType handles() {
-      return JobType.RECOGNITION;
-    }
+    JobResultHandler asHandler() {
+      return new JobResultHandler() {
+        @Override
+        public JobType handles() {
+          return JobType.RECOGNITION;
+        }
 
-    @Override
-    public void apply(JobView job, JobOutcome outcome) {
-      if (invalidVersions.contains(job.versionId())) {
-        throw new ResultInvalidException("Invalid notation for version " + job.versionId());
-      }
-      appliedJobIds.add(job.jobId());
-    }
+        @Override
+        public void apply(JobView job, JobOutcome outcome) {
+          if (invalidVersions.contains(job.versionId())) {
+            throw new ResultInvalidException("Invalid notation for version " + job.versionId());
+          }
+          appliedJobIds.add(job.jobId());
+        }
 
-    @Override
-    public void onFailed(JobView job, String errorCode) {
-      if (throwingOnFailedVersions.contains(job.versionId())) {
-        throw new IllegalStateException("Simulated onFailed failure for " + job.jobId());
-      }
-      failedCalls.add(new FailureCall(job.jobId(), errorCode));
+        @Override
+        public void onFailed(JobView job, String errorCode) {
+          if (throwingOnFailedVersions.contains(job.versionId())) {
+            throw new IllegalStateException("Simulated onFailed failure for " + job.jobId());
+          }
+          failedCalls.add(new FailureCall(job.jobId(), errorCode));
+        }
+      };
     }
 
     void failVersionAsInvalid(UUID versionId) {
@@ -670,7 +674,7 @@ class JobEventHandlingIT extends IntegrationTestBase {
         Clock clock,
         PlatformTransactionManager txManager) {
       return new JobService(
-          jobs, outbox, dispatcher, List.of(handler), properties, clock, txManager);
+          jobs, outbox, dispatcher, List.of(handler.asHandler()), properties, clock, txManager);
     }
   }
 }
