@@ -261,6 +261,96 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
   }
 
   /**
+   * Re-linking a carried-over detached annotation to a measure of the new version via PATCH clears
+   * {@code detached} in both the HTTP response and the persisted row.
+   */
+  @Test
+  void relinkingDetachedAnnotationClearsDetached() throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    Account member = auth.newAccount("member");
+
+    UUID root = org.createOrchestra(conductor, "R");
+    UUID part = org.createSubGroup(conductor, root, "P", leader.userId());
+    org.addMember(leader, part, member.userId());
+
+    UUID scoreId = scores.createScore(leader, part, "S-relink");
+    UUID sp1 = scores.createScorePart(leader, scoreId, "1st");
+
+    UUID v1 = versions.createFirstDraft(leader, scoreId);
+    Result v1Seeded =
+        recognition.complete(
+            v1,
+            Spec.of(
+                MeasureSpec.of(
+                    sp1,
+                    "m1",
+                    "1",
+                    1,
+                    ElementSpec.note(
+                        "e1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED)),
+                MeasureSpec.of(
+                    sp1,
+                    "m2",
+                    "2",
+                    2,
+                    ElementSpec.note(
+                        "e2", 0.0, 1.0, Map.of("pitch", "D4"), RecognitionStatus.RECOGNIZED))));
+    UUID v1M2 = v1Seeded.measures().get(1).getId();
+    versions.publish(leader, v1);
+
+    createAnnotation(
+        member,
+        v1,
+        "PRIVATE",
+        v1M2,
+        Map.of("page", 0, "x", 20, "y", 21),
+        Map.of("text", "relink target"));
+
+    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
+    List<Measure> v2Measures = measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(v2);
+    final Measure v2M1 =
+        v2Measures.stream().filter(m -> "m1".equals(m.getStableKey())).findFirst().orElseThrow();
+    Measure v2M2 =
+        v2Measures.stream().filter(m -> "m2".equals(m.getStableKey())).findFirst().orElseThrow();
+    elements.deleteAll(
+        elements.findByVersionId(v2).stream()
+            .filter(e -> e.getMeasureId().equals(v2M2.getId()))
+            .toList());
+    elements.flush();
+    measures.delete(v2M2);
+    measures.flush();
+
+    versions.publish(leader, v2);
+
+    List<Annotation> carried = annotations.findByVersionIdOrderByIdAsc(v2);
+    assertThat(carried).hasSize(1);
+    UUID carriedId = carried.get(0).getId();
+    assertThat(carried.get(0).getMeasureId()).isNull();
+    assertThat(carried.get(0).isDetached()).isTrue();
+
+    // Re-link via PATCH with only measureId (no detached field) -> measureId set & detached=false.
+    mvc.perform(
+            patch("/api/v1/annotations/" + carriedId)
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"measureId\":\"" + v2M1.getId() + "\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.annotationId").value(carriedId.toString()))
+        .andExpect(jsonPath("$.measureId").value(v2M1.getId().toString()))
+        .andExpect(jsonPath("$.detached").value(false));
+
+    Annotation persisted = annotations.findById(carriedId).orElseThrow();
+    assertThat(persisted.getMeasureId()).isEqualTo(v2M1.getId());
+    assertThat(persisted.isDetached()).isFalse();
+
+    mvc.perform(get("/api/v1/annotations/" + carriedId).with(bearer(member.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.measureId").value(v2M1.getId().toString()))
+        .andExpect(jsonPath("$.detached").value(false));
+  }
+
+  /**
    * AT-50: SUPERSEDED version rejects PRIVATE PATCH/DELETE/POST with 409 NOT_ACTIVE; concurrent
    * PRIVATE POST on W1 and publish of W2 serialize under ScoreLock so W1 never holds an annotation
    * missing from W2.

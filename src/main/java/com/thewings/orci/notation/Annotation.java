@@ -134,9 +134,15 @@ public class Annotation extends UuidEntity {
     return userId != null && userId.equals(authorId);
   }
 
-  /** Updates the linked measure of this annotation, or {@code null} to unlink it. */
+  /**
+   * Updates the linked measure of this annotation, or {@code null} to unlink it. Attaching a
+   * non-null measure clears {@code detached} so an attached annotation is never detached.
+   */
   public void changeMeasure(UUID measureId) {
     this.measureId = measureId;
+    if (measureId != null) {
+      this.detached = false;
+    }
   }
 
   /** Updates the serialized JSON source position of this annotation. */
