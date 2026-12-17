@@ -1,8 +1,12 @@
 package com.thewings.orci.infra.sqs;
 
 import com.thewings.orci.jobs.transport.JobEventConsumer;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongConsumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -11,23 +15,36 @@ import org.springframework.context.SmartLifecycle;
  * Runs {@link JobEventConsumer#pollOnce()} in a dedicated single thread while the application
  * context is running and {@code orci.ai.enabled=true}, stopping cleanly on shutdown.
  *
- * <p>Recoverable {@link RuntimeException}s are logged and retried after a brief backoff. Fatal
- * {@link Error}s or unexpected {@link Throwable}s are logged, transition {@link #isRunning()} to
- * {@code false}, and exit the loop cleanly so health/lifecycle state reflects reality.
+ * <p>Recoverable {@link RuntimeException}s are retried with exponential backoff starting at 0.5 s
+ * and doubling up to 30 s, resetting to 0.5 s on the next successful poll. During a consecutive
+ * failure streak only the first failure logs a stack trace; subsequent failures emit at most one
+ * summary warning every 60 s, followed by an info log upon recovery. Fatal {@link Error}s or
+ * unexpected {@link Throwable}s are logged, transition {@link #isRunning()} to {@code false}, and
+ * exit the loop cleanly so health/lifecycle state reflects reality.
  */
 public class AiEventConsumerRunner implements SmartLifecycle {
 
   private static final Logger LOG = LoggerFactory.getLogger(AiEventConsumerRunner.class);
-  private static final long ERROR_BACKOFF_MILLIS = 500L;
+  private static final long INITIAL_BACKOFF_MILLIS = 500L;
+  private static final long MAX_BACKOFF_MILLIS = 30_000L;
+  private static final Duration SUMMARY_LOG_INTERVAL = Duration.ofSeconds(60);
   private static final long SHUTDOWN_JOIN_MILLIS = 5_000L;
 
   private final JobEventConsumer consumer;
+  private final LongConsumer sleeper;
+  private final Clock clock;
   private final AtomicBoolean running = new AtomicBoolean(false);
   private volatile Thread workerThread;
 
   /** Creates a lifecycle-managed event consumer loop. */
   public AiEventConsumerRunner(JobEventConsumer consumer) {
+    this(consumer, AiEventConsumerRunner::defaultSleep, Clock.systemUTC());
+  }
+
+  AiEventConsumerRunner(JobEventConsumer consumer, LongConsumer sleeper, Clock clock) {
     this.consumer = Objects.requireNonNull(consumer, "consumer");
+    this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
+    this.clock = Objects.requireNonNull(clock, "clock");
   }
 
   @Override
@@ -64,16 +81,47 @@ public class AiEventConsumerRunner implements SmartLifecycle {
   }
 
   private void runLoop() {
+    long backoffMillis = INITIAL_BACKOFF_MILLIS;
+    long consecutiveFailures = 0L;
+    Instant lastWarnAt = null;
     try {
       while (running.get() && !Thread.currentThread().isInterrupted()) {
         try {
           consumer.pollOnce();
+          if (!running.get() || Thread.currentThread().isInterrupted()) {
+            break;
+          }
+          if (consecutiveFailures > 0) {
+            LOG.info("AI event consumer recovered after {} failures", consecutiveFailures);
+            consecutiveFailures = 0L;
+            lastWarnAt = null;
+          }
+          backoffMillis = INITIAL_BACKOFF_MILLIS;
         } catch (RuntimeException exception) {
           if (!running.get() || Thread.currentThread().isInterrupted()) {
             break;
           }
-          LOG.warn("Event consumer poll failed; retrying after backoff", exception);
-          sleepBackoff();
+          consecutiveFailures++;
+          Instant now = clock.instant();
+          if (consecutiveFailures == 1L) {
+            LOG.warn(
+                "AI event consumer poll failed; retrying after {} ms backoff",
+                backoffMillis,
+                exception);
+            lastWarnAt = now;
+          } else if (Duration.between(lastWarnAt, now).compareTo(SUMMARY_LOG_INTERVAL) >= 0) {
+            String message =
+                exception.getMessage() != null
+                    ? exception.getMessage()
+                    : exception.getClass().getSimpleName();
+            LOG.warn(
+                "AI event consumer poll still failing: {} consecutive failures; last: {}",
+                consecutiveFailures,
+                message);
+            lastWarnAt = now;
+          }
+          sleeper.accept(backoffMillis);
+          backoffMillis = Math.min(backoffMillis * 2L, MAX_BACKOFF_MILLIS);
         } catch (Error error) {
           LOG.error("Fatal error in event consumer loop; stopping runner", error);
           running.set(false);
@@ -89,9 +137,9 @@ public class AiEventConsumerRunner implements SmartLifecycle {
     }
   }
 
-  private void sleepBackoff() {
+  private static void defaultSleep(long millis) {
     try {
-      Thread.sleep(ERROR_BACKOFF_MILLIS);
+      Thread.sleep(millis);
     } catch (InterruptedException exception) {
       Thread.currentThread().interrupt();
     }
