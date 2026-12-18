@@ -1,6 +1,6 @@
 # ORCI Backend
 
-합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.0(`docs/architecture/orci-service-design/api-spec.md`)의 82개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
+합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.2(`docs/architecture/orci-service-design/api-spec.md`)의 82개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
 
 ## 기술 스택
 
@@ -272,7 +272,7 @@ src/test/java/com/thewings/orci/
 ├── infra/         S3·SQS 어댑터 및 인식 왕복 통합 테스트
 ├── ops/           방치 세션 정리·보관 삭제 통합 테스트 및 설정 단위 테스트 (AT-63~AT-67, AT-83)
 └── contract/      OpenApiContractTest (명세 스냅샷 82개 연산 일치 검사, AT-68)
-src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs c722e4b). CI는 서브모듈을 받지 않습니다
+src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs a60c4b1, v1.2. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
 src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
 
