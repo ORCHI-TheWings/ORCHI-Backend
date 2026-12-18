@@ -23,6 +23,7 @@ import com.thewings.orci.jobs.JobStatus;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.jobs.JobView;
 import com.thewings.orci.jobs.ResultInvalidException;
+import com.thewings.orci.notation.Measure;
 import com.thewings.orci.notation.MeasureRepository;
 import com.thewings.orci.notation.MusicElementRepository;
 import com.thewings.orci.score.ScorePart;
@@ -46,6 +47,7 @@ import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
@@ -850,20 +852,43 @@ class RecognitionResultHandlerTest {
     ((ObjectNode) dupPartIndex.get("parts").get(1)).put("partIndex", 0);
     assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(dupPartIndex, base.summary()));
 
-    // 7. Non-sequential distinct partIndex [1, 0] with swapped scorePartIds is accepted
-    ObjectNode swapped = NotationJsonFixtures.parseObject(base.bytes());
-    ((ObjectNode) swapped.get("parts").get(0)).put("partIndex", 1);
-    ((ObjectNode) swapped.get("parts").get(0)).put("scorePartId", part2.getId().toString());
-    ((ObjectNode) swapped.get("parts").get(1)).put("partIndex", 0);
-    ((ObjectNode) swapped.get("parts").get(1)).put("scorePartId", part1.getId().toString());
-    Artifact validSwapped = NotationJsonFixtures.fromNode(swapped, base.summary());
+    // 7. Non-sequential distinct partIndex [1, 2, 0] with rotated scorePartIds [part3, part1,
+    // part2] is accepted and maps every saved measure by parts[].scorePartId (neither array ordinal
+    // nor partIndex position).
+    ScorePart part3 = new ScorePart(scoreId, null, "Cello");
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2, part3));
+    Artifact rotatedBase =
+        NotationJsonFixtures.build(
+            jobId, versionId, fileId, List.of(part3.getId(), part1.getId(), part2.getId()));
+    ObjectNode rotated = NotationJsonFixtures.parseObject(rotatedBase.bytes());
+    ((ObjectNode) rotated.get("parts").get(0)).put("partIndex", 1);
+    ((ObjectNode) rotated.get("parts").get(1)).put("partIndex", 2);
+    ((ObjectNode) rotated.get("parts").get(2)).put("partIndex", 0);
+    Artifact validRotated = NotationJsonFixtures.fromNode(rotated, rotatedBase.summary());
     when(objectStore.read(eq(prefix + "notation.json"), anyLong()))
-        .thenReturn(validSwapped.bytes());
+        .thenReturn(validRotated.bytes());
 
     handler.apply(
-        job, new JobOutcome(prefix, "worker/1.0", validSwapped.toEventResult("orci", prefix)));
-    verify(measures).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
+        job, new JobOutcome(prefix, "worker/1.0", validRotated.toEventResult("orci", prefix)));
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<Measure>> measuresCaptor = ArgumentCaptor.forClass(List.class);
+    verify(measures).saveAllAndFlush(measuresCaptor.capture());
     verify(elements).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
+    List<Measure> savedMeasures = measuresCaptor.getValue();
+    assertThat(savedMeasures).hasSize(9);
+    assertThat(savedMeasures)
+        .filteredOn(m -> m.getStableKey().startsWith("m-0-"))
+        .hasSize(3)
+        .allSatisfy(m -> assertThat(m.getScorePartId()).isEqualTo(part3.getId()));
+    assertThat(savedMeasures)
+        .filteredOn(m -> m.getStableKey().startsWith("m-1-"))
+        .hasSize(3)
+        .allSatisfy(m -> assertThat(m.getScorePartId()).isEqualTo(part1.getId()));
+    assertThat(savedMeasures)
+        .filteredOn(m -> m.getStableKey().startsWith("m-2-"))
+        .hasSize(3)
+        .allSatisfy(m -> assertThat(m.getScorePartId()).isEqualTo(part2.getId()));
   }
 
   @Test

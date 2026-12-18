@@ -32,7 +32,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -131,12 +133,15 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       List<UUID> v1RequestPartIds = worker.receivedPartIds(v1);
       assertThat(v1RequestPartIds).containsExactly(s1Part1, s1Part2);
 
-      int v1NotationMeasures = countMeasuresInStoredNotation(j1.getResultRef());
-      assertThat(v1NotationMeasures).isPositive();
+      NotationCounts v1Counts = countInStoredNotation(j1.getResultRef());
+      assertThat(v1Counts.measures()).isPositive();
+      assertThat(v1Counts.elements()).isPositive();
       JsonNode v1Measures = getMeasures(leader, v1);
       assertThat(v1Measures.isArray()).isTrue();
-      assertThat(v1Measures).hasSize(v1NotationMeasures);
+      assertThat(v1Measures).hasSize(v1Counts.measures());
       assertMeasuresMappedToRequestParts(v1Measures, v1RequestPartIds);
+      JsonNode v1Elements = getMusicElements(leader, v1);
+      assertElementsBelongToMeasures(v1Elements, v1Measures, v1Counts.elements());
 
       // 3. V2 fails on attempt 1 (retryable) -> retried after >= 1s -> succeeds on attempt 2.
       worker.failFirstAttemptFor(v2);
@@ -163,11 +168,14 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
       List<UUID> v2RequestPartIds = worker.receivedPartIds(v2);
       assertThat(v2RequestPartIds).containsExactly(s2Part1, s2Part2);
 
-      int v2NotationMeasures = countMeasuresInStoredNotation(j2.getResultRef());
-      assertThat(v2NotationMeasures).isPositive();
+      NotationCounts v2Counts = countInStoredNotation(j2.getResultRef());
+      assertThat(v2Counts.measures()).isPositive();
+      assertThat(v2Counts.elements()).isPositive();
       JsonNode v2Measures = getMeasures(leader, v2);
-      assertThat(v2Measures).hasSize(v2NotationMeasures);
+      assertThat(v2Measures).hasSize(v2Counts.measures());
       assertMeasuresMappedToRequestParts(v2Measures, v2RequestPartIds);
+      JsonNode v2Elements = getMusicElements(leader, v2);
+      assertElementsBelongToMeasures(v2Elements, v2Measures, v2Counts.elements());
     }
 
     // All three queues have 0 visible and 0 in-flight messages once processing finishes.
@@ -195,14 +203,36 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
     assertThat(part1Count).isEqualTo(3);
   }
 
-  private int countMeasuresInStoredNotation(String resultPrefix) {
+  private static void assertElementsBelongToMeasures(
+      JsonNode elementsJson, JsonNode measuresJson, int expectedElementCount) {
+    assertThat(elementsJson.isArray()).isTrue();
+    assertThat(elementsJson).hasSize(expectedElementCount);
+    Set<String> loadedMeasureIds = new HashSet<>();
+    for (JsonNode measure : measuresJson) {
+      loadedMeasureIds.add(measure.get("measureId").asString());
+    }
+    Set<String> referencedMeasureIds = new HashSet<>();
+    for (JsonNode element : elementsJson) {
+      String measureId = element.get("measureId").asString();
+      assertThat(measureId).isIn(loadedMeasureIds);
+      referencedMeasureIds.add(measureId);
+    }
+    assertThat(referencedMeasureIds).containsExactlyInAnyOrderElementsOf(loadedMeasureIds);
+  }
+
+  private NotationCounts countInStoredNotation(String resultPrefix) {
     byte[] bytes = objectStore.read(resultPrefix + "notation.json", MAX_NOTATION_BYTES);
     JsonNode root = objectMapper.readTree(bytes);
-    int total = 0;
+    int totalMeasures = 0;
+    int totalElements = 0;
     for (JsonNode part : root.get("parts")) {
-      total += part.get("measures").size();
+      JsonNode measuresNode = part.get("measures");
+      totalMeasures += measuresNode.size();
+      for (JsonNode measure : measuresNode) {
+        totalElements += measure.get("elements").size();
+      }
     }
-    return total;
+    return new NotationCounts(totalMeasures, totalElements);
   }
 
   private void awaitPrefixEmpty(String prefix, Duration timeout) throws InterruptedException {
@@ -296,6 +326,20 @@ class RecognitionRoundTripIT extends IntegrationTestBase {
             .getContentAsString();
     return objectMapper.readTree(body);
   }
+
+  private JsonNode getMusicElements(Account leader, UUID versionId) throws Exception {
+    String body =
+        mvc.perform(
+                get("/api/v1/score-versions/" + versionId + "/music-elements")
+                    .with(bearer(leader.accessToken())))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return objectMapper.readTree(body);
+  }
+
+  private record NotationCounts(int measures, int elements) {}
 
   private void awaitAllQueuesEmpty(Duration timeout) throws InterruptedException {
     Instant deadline = Instant.now().plus(timeout);
