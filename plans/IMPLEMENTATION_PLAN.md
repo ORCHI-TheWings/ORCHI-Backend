@@ -44,7 +44,7 @@
 | H4 | L3 refresh 토큰을 보관 기준 시각 뒤에 삭제 | `fix/refresh-token-retention` | [x] | [x] | [x] | [x] | #32 |
 | H5 | C1 인식 중인 초안의 배포 거부(`409 VERSION_NOT_READY`) | `fix/publish-while-recognizing` | [x] | [x] | [x] | [x] | #33 |
 | H6 | C2 인식 결과 파트를 `scorePartId`로 대응 | `feat/recognition-part-mapping` | [x] | [x] | [x] | [x] | #34 |
-| H7 | 명세 동기화 v1.2 (C1·C2 명세 반영) | `chore/docs-v1.2-sync` | [ ] | [ ] | [ ] | [ ] | — |
+| H7 | 명세 동기화 v1.2 (C1·C2 명세 반영) | `chore/docs-v1.2-sync` | [x] | [ ] | [ ] | [ ] | — |
 
 ## 1. 목표
 
@@ -203,14 +203,14 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG9 | 리포트 payload v1 형식(평가한 마디, 항목별 판정 수, 문제 구간)을 백엔드가 정한다 |
 | SG10 | 계약 테스트는 저장소에 넣어 둔 `openapi.yaml` 사본을 읽는다. CI는 서브모듈을 받지 않는다 |
 | SG11 | 로그아웃에 남의 토큰이나 모르는 토큰을 보내면 아무 일 없이 `204` |
-| SG13 | 인식한 파트 수와 악보의 파트 수가 다르면 `result_invalid` |
+| SG13 | 인식한 파트 수와 악보의 파트 수가 다르면 `result_invalid`. 결과 파트는 요청에 보낸 `scorePartId`로 대응한다(AI 연동 명세 §6.6, ORCI-Docs PR #9) |
 | SG14 | 읽을 수 없는 이벤트와 DB에 없는 작업의 이벤트는 로그를 남기고 지운다 |
 | SG15 | 재시도 지연은 outbox 행에 남기고 SQS `DelaySeconds`로 보낸다 |
 | SG16 | 실패한 시도의 결과는 작업이 끝난 뒤 지운다. 지우지 못한 것은 보관 삭제가 작업 접두사째 지운다 |
 | SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 | SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
-| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다 |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다(이후 v1.2, ORCI-Docs PR #10) |
 
 ## 9. 알아 둘 위험
 

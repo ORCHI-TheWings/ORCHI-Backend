@@ -219,6 +219,8 @@ public class ScoreVersionService {
 
     Instant now = clock.instant();
     if (currentActive.isPresent()) {
+      // Defensive: the VERSION_NOT_READY check above already rejects publishing while the active
+      // version (the draft's base chain root) is recognizing, so this normally cancels nothing.
       // Lock order: score lock -> job rows (cancelActive) -> version update.
       // The worker event path locks only the job row and must never take the score lock.
       jobService.cancelActive(
