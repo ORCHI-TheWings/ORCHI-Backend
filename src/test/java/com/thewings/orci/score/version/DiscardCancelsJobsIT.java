@@ -103,7 +103,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     Account leader = auth.newAccount("at02-leader");
     UUID groupId = org.createOrchestra(leader, "AT-02-G-" + Ids.next());
     UUID scoreId = scores.createScore(leader, groupId, "AT-02-Score");
-    scores.createScorePart(leader, scoreId, "Part 1");
+    final UUID partId = scores.createScorePart(leader, scoreId, "Part 1");
     UUID versionId = versions.createFirstDraft(leader, scoreId);
     UUID fileId = uploadAndRegisterPng(leader, versionId);
 
@@ -128,7 +128,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     assertThat(jobService.get(jobId).getAttempt()).isEqualTo(1);
 
     String attemptPrefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
-    Artifact notation = NotationJsonFixtures.build(jobId, versionId, fileId, 1);
+    Artifact notation = NotationJsonFixtures.build(jobId, versionId, fileId, List.of(partId));
     NotationJsonFixtures.putAttemptOutputs(storage, attemptPrefix, notation);
     String jobRootPrefix = "recognition/" + versionId + "/" + jobId + "/";
     assertThat(objectStore.listKeys(jobRootPrefix)).hasSize(3);
@@ -354,7 +354,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     Account leader = auth.newAccount("f2-supersede-leader");
     UUID groupId = org.createOrchestra(leader, "F2-Supersede-G-" + Ids.next());
     UUID scoreId = scores.createScore(leader, groupId, "F2-Supersede-Score");
-    scores.createScorePart(leader, scoreId, "Part 1");
+    final UUID partId = scores.createScorePart(leader, scoreId, "Part 1");
     UUID v1 = versions.createAndPublishFirst(leader, scoreId);
 
     UUID v1AccompanimentJobId = jobService.latest(JobType.ACCOMPANIMENT, v1).orElseThrow().getId();
@@ -379,7 +379,8 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
         UUID.fromString(objectMapper.readTree(pdfJobBody).get("jobId").asString());
 
     String attemptPrefix = NotationJsonFixtures.attemptPrefix(v1, v1RecognitionJobId, 1);
-    Artifact notation = NotationJsonFixtures.build(v1RecognitionJobId, v1, Ids.next(), 1);
+    Artifact notation =
+        NotationJsonFixtures.build(v1RecognitionJobId, v1, Ids.next(), List.of(partId));
     NotationJsonFixtures.putAttemptOutputs(storage, attemptPrefix, notation);
 
     int cancelled =
@@ -427,7 +428,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
   private void runDiscardVsSucceededEventRace(Account leader, UUID groupId, int iteration)
       throws Exception {
     UUID scoreId = scores.createScore(leader, groupId, "F1-Race-Score-" + iteration);
-    scores.createScorePart(leader, scoreId, "Part 1");
+    final UUID partId = scores.createScorePart(leader, scoreId, "Part 1");
     UUID versionId = versions.createFirstDraft(leader, scoreId);
     UUID fileId = uploadAndRegisterPng(leader, versionId);
 
@@ -449,7 +450,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
         .isEqualTo(EventResult.APPLIED);
 
     String attemptPrefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
-    Artifact notation = NotationJsonFixtures.build(jobId, versionId, fileId, 1);
+    Artifact notation = NotationJsonFixtures.build(jobId, versionId, fileId, List.of(partId));
     NotationJsonFixtures.putAttemptOutputs(storage, attemptPrefix, notation);
 
     JobEvent succeededEvent =

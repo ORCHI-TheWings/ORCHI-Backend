@@ -24,6 +24,7 @@ import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.jobs.JobView;
 import com.thewings.orci.jobs.ProcessingJob;
 import com.thewings.orci.jobs.ResultInvalidException;
+import com.thewings.orci.notation.ElementType;
 import com.thewings.orci.notation.Measure;
 import com.thewings.orci.notation.MeasureRepository;
 import com.thewings.orci.notation.MusicElement;
@@ -35,6 +36,9 @@ import com.thewings.orci.support.AuthFixtures.Account;
 import com.thewings.orci.support.IntegrationTestBase;
 import com.thewings.orci.support.NotationJsonFixtures;
 import com.thewings.orci.support.NotationJsonFixtures.Artifact;
+import com.thewings.orci.support.NotationJsonFixtures.ElementInput;
+import com.thewings.orci.support.NotationJsonFixtures.MeasureInput;
+import com.thewings.orci.support.NotationJsonFixtures.PartInput;
 import com.thewings.orci.support.OrgFixtures;
 import com.thewings.orci.support.ScoreFixtures;
 import com.thewings.orci.support.StorageFixtures;
@@ -123,7 +127,8 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     String prefix = NotationJsonFixtures.attemptPrefix(draft.versionId(), job.getId(), 1);
     Artifact notation =
-        NotationJsonFixtures.twoPartStandard(job.getId(), draft.versionId(), draft.fileId());
+        NotationJsonFixtures.twoPartStandard(
+            job.getId(), draft.versionId(), draft.fileId(), draft.part1Id(), draft.part2Id());
     NotationJsonFixtures.putAttemptOutputs(storage, prefix, notation);
 
     Instant startedAt = NOW.plusSeconds(2);
@@ -242,7 +247,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 1: event sha256 differs from file.
     DraftFixture v1 = createRunningTwoPartDraft(leader, "AT-76-1");
-    Artifact base1 = NotationJsonFixtures.twoPartStandard(v1.jobId(), v1.versionId(), v1.fileId());
+    Artifact base1 = twoPartStandard(v1);
     String prefix1 = NotationJsonFixtures.attemptPrefix(v1.versionId(), v1.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, prefix1, base1);
     Map<String, Object> result1 = base1.toEventResult(bucket, prefix1);
@@ -253,7 +258,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 2: event byteSize differs from file.
     DraftFixture v2 = createRunningTwoPartDraft(leader, "AT-76-2");
-    Artifact base2 = NotationJsonFixtures.twoPartStandard(v2.jobId(), v2.versionId(), v2.fileId());
+    Artifact base2 = twoPartStandard(v2);
     String prefix2 = NotationJsonFixtures.attemptPrefix(v2.versionId(), v2.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, prefix2, base2);
     Map<String, Object> result2 = base2.toEventResult(bucket, prefix2);
@@ -264,7 +269,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 3: summary.elementCount differs from actual.
     DraftFixture v3 = createRunningTwoPartDraft(leader, "AT-76-3");
-    Artifact base3 = NotationJsonFixtures.twoPartStandard(v3.jobId(), v3.versionId(), v3.fileId());
+    Artifact base3 = twoPartStandard(v3);
     String prefix3 = NotationJsonFixtures.attemptPrefix(v3.versionId(), v3.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, prefix3, base3);
     Map<String, Object> result3 = base3.toEventResult(bucket, prefix3);
@@ -275,7 +280,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 4: duplicate element stableKey across different parts/measures within the version.
     DraftFixture v4 = createRunningTwoPartDraft(leader, "AT-76-4");
-    Artifact base4 = NotationJsonFixtures.twoPartStandard(v4.jobId(), v4.versionId(), v4.fileId());
+    Artifact base4 = twoPartStandard(v4);
     ObjectNode node4 = NotationJsonFixtures.parseObject(base4.bytes());
     ObjectNode secondPartFirstElement =
         (ObjectNode) node4.get("parts").get(1).get("measures").get(0).get("elements").get(0);
@@ -287,7 +292,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 5: measure stableKey starts with "usr-".
     DraftFixture v5 = createRunningTwoPartDraft(leader, "AT-76-5");
-    Artifact base5 = NotationJsonFixtures.twoPartStandard(v5.jobId(), v5.versionId(), v5.fileId());
+    Artifact base5 = twoPartStandard(v5);
     ObjectNode node5 = NotationJsonFixtures.parseObject(base5.bytes());
     ObjectNode firstMeasure5 = (ObjectNode) node5.get("parts").get(0).get("measures").get(0);
     firstMeasure5.put("stableKey", "usr-019403a1-11aa-7d55-8c22-6a0b7e9f4c10");
@@ -298,7 +303,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 6: file's jobId differs from the job.
     DraftFixture v6 = createRunningTwoPartDraft(leader, "AT-76-6");
-    Artifact base6 = NotationJsonFixtures.twoPartStandard(v6.jobId(), v6.versionId(), v6.fileId());
+    Artifact base6 = twoPartStandard(v6);
     ObjectNode node6 = NotationJsonFixtures.parseObject(base6.bytes());
     node6.put("jobId", Ids.next().toString());
     Artifact mutated6 = NotationJsonFixtures.fromNode(node6, base6.summary());
@@ -308,14 +313,19 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 7: parts[] has 3 parts while score has 2 ScoreParts (SG13 / D16).
     DraftFixture v7 = createRunningTwoPartDraft(leader, "AT-76-7");
-    Artifact threeParts = NotationJsonFixtures.build(v7.jobId(), v7.versionId(), v7.fileId(), 3);
+    Artifact threeParts =
+        NotationJsonFixtures.build(
+            v7.jobId(),
+            v7.versionId(),
+            v7.fileId(),
+            List.of(v7.part1Id(), v7.part2Id(), Ids.next()));
     String prefix7 = NotationJsonFixtures.attemptPrefix(v7.versionId(), v7.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, prefix7, threeParts);
     assertInvalidResultFailsCleanly(leader, v7, threeParts.toEventResult(bucket, prefix7));
 
     // Case 8: notation.json object does not exist in storage.
     DraftFixture v8 = createRunningTwoPartDraft(leader, "AT-76-8");
-    Artifact base8 = NotationJsonFixtures.twoPartStandard(v8.jobId(), v8.versionId(), v8.fileId());
+    Artifact base8 = twoPartStandard(v8);
     String prefix8 = NotationJsonFixtures.attemptPrefix(v8.versionId(), v8.jobId(), 1);
     // Upload only companion files, intentionally omitting notation.json.
     storage.put(
@@ -326,7 +336,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // Case 9: notation.json exceeds orci.ai.notation-max-bytes (1MB, SG18).
     DraftFixture v9 = createRunningTwoPartDraft(leader, "AT-76-9");
-    Artifact base9 = NotationJsonFixtures.twoPartStandard(v9.jobId(), v9.versionId(), v9.fileId());
+    Artifact base9 = twoPartStandard(v9);
     ObjectNode node9 = NotationJsonFixtures.parseObject(base9.bytes());
     // Pad an ignored top-level field so the JSON is structurally valid yet > 1 MiB.
     node9.put("padding", "x".repeat(1_100_000));
@@ -367,7 +377,7 @@ class RecognitionResultIT extends IntegrationTestBase {
         jobJAttempt1 + "metadata.json",
         NotationJsonFixtures.SAMPLE_METADATA_JSON,
         "application/json");
-    Artifact jobJNotation = NotationJsonFixtures.twoPartStandard(jobJ, v1.versionId(), v1.fileId());
+    Artifact jobJNotation = twoPartStandard(v1);
     NotationJsonFixtures.putAttemptOutputs(storage, jobJAttempt2, jobJNotation);
 
     assertThat(objectStore.listKeys(jobJAttempt1)).hasSize(2);
@@ -475,7 +485,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 1. Empty pages[]
     DraftFixture d1 = createRunningTwoPartDraft(leader, "F10-pages");
-    Artifact a1 = NotationJsonFixtures.twoPartStandard(d1.jobId(), d1.versionId(), d1.fileId());
+    Artifact a1 = twoPartStandard(d1);
     ObjectNode n1 = NotationJsonFixtures.parseObject(a1.bytes());
     n1.putArray("pages");
     Artifact m1 = NotationJsonFixtures.fromNode(n1, a1.summary());
@@ -485,7 +495,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 2. sourcePosition with unknown fileOrder / invalid bbox
     DraftFixture d2 = createRunningTwoPartDraft(leader, "F10-sourcepos");
-    Artifact a2 = NotationJsonFixtures.twoPartStandard(d2.jobId(), d2.versionId(), d2.fileId());
+    Artifact a2 = twoPartStandard(d2);
     ObjectNode n2 = NotationJsonFixtures.parseObject(a2.bytes());
     ObjectNode badBbox =
         ((ObjectNode)
@@ -508,7 +518,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 3a. Unsorted beatOffset within measure
     DraftFixture d3 = createRunningTwoPartDraft(leader, "F10-unsorted");
-    Artifact a3 = NotationJsonFixtures.twoPartStandard(d3.jobId(), d3.versionId(), d3.fileId());
+    Artifact a3 = twoPartStandard(d3);
     ObjectNode n3 = NotationJsonFixtures.parseObject(a3.bytes());
     ((ObjectNode) n3.get("parts").get(0).get("measures").get(1).get("elements").get(0))
         .put("beatOffset", 2.0);
@@ -521,7 +531,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 3b. beatOffset exceeding 6 decimal places
     DraftFixture d4 = createRunningTwoPartDraft(leader, "F10-scale");
-    Artifact a4 = NotationJsonFixtures.twoPartStandard(d4.jobId(), d4.versionId(), d4.fileId());
+    Artifact a4 = twoPartStandard(d4);
     ObjectNode n4 = NotationJsonFixtures.parseObject(a4.bytes());
     ((ObjectNode) n4.get("parts").get(0).get("measures").get(0).get("elements").get(0))
         .put("beatOffset", new BigDecimal("0.1234567"));
@@ -532,14 +542,14 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 4. Mismatched result.notation.bucket
     DraftFixture d5 = createRunningTwoPartDraft(leader, "F10-bucket");
-    Artifact a5 = NotationJsonFixtures.twoPartStandard(d5.jobId(), d5.versionId(), d5.fileId());
+    Artifact a5 = twoPartStandard(d5);
     String p5 = NotationJsonFixtures.attemptPrefix(d5.versionId(), d5.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, p5, a5);
     assertInvalidResultFailsCleanly(leader, d5, a5.toEventResult("wrong-bucket", p5));
 
     // 5. Missing pages[].fileId (required UUID per spec §5.5)
     DraftFixture d6 = createRunningTwoPartDraft(leader, "F13-missing-fileid");
-    Artifact a6 = NotationJsonFixtures.twoPartStandard(d6.jobId(), d6.versionId(), d6.fileId());
+    Artifact a6 = twoPartStandard(d6);
     ObjectNode n6 = NotationJsonFixtures.parseObject(a6.bytes());
     ((ObjectNode) n6.get("pages").get(0)).remove("fileId");
     Artifact m6 = NotationJsonFixtures.fromNode(n6, a6.summary());
@@ -560,7 +570,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 1. NUL in measure stableKey
     DraftFixture d1 = createRunningTwoPartDraft(leader, "F11-nul-mkey");
-    Artifact a1 = NotationJsonFixtures.twoPartStandard(d1.jobId(), d1.versionId(), d1.fileId());
+    Artifact a1 = twoPartStandard(d1);
     ObjectNode n1 = NotationJsonFixtures.parseObject(a1.bytes());
     ((ObjectNode) n1.get("parts").get(0).get("measures").get(0)).put("stableKey", "m-0-1\u0000");
     Artifact m1 = NotationJsonFixtures.fromNode(n1, a1.summary());
@@ -570,7 +580,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 2. NUL in element stableKey
     DraftFixture d2 = createRunningTwoPartDraft(leader, "F11-nul-ekey");
-    Artifact a2 = NotationJsonFixtures.twoPartStandard(d2.jobId(), d2.versionId(), d2.fileId());
+    Artifact a2 = twoPartStandard(d2);
     ObjectNode n2 = NotationJsonFixtures.parseObject(a2.bytes());
     ((ObjectNode) n2.get("parts").get(0).get("measures").get(0).get("elements").get(0))
         .put("stableKey", "e-0-1-1\u0000");
@@ -581,7 +591,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 3. NUL in displayNumber
     DraftFixture d3 = createRunningTwoPartDraft(leader, "F11-nul-disp");
-    Artifact a3 = NotationJsonFixtures.twoPartStandard(d3.jobId(), d3.versionId(), d3.fileId());
+    Artifact a3 = twoPartStandard(d3);
     ObjectNode n3 = NotationJsonFixtures.parseObject(a3.bytes());
     ((ObjectNode) n3.get("parts").get(0).get("measures").get(0)).put("displayNumber", "1\u0000");
     Artifact m3 = NotationJsonFixtures.fromNode(n3, a3.summary());
@@ -591,7 +601,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 4. NUL nested inside valuePayload (both object key and nested value)
     DraftFixture d4 = createRunningTwoPartDraft(leader, "F11-nul-payload-val");
-    Artifact a4 = NotationJsonFixtures.twoPartStandard(d4.jobId(), d4.versionId(), d4.fileId());
+    Artifact a4 = twoPartStandard(d4);
     ObjectNode n4 = NotationJsonFixtures.parseObject(a4.bytes());
     ((ObjectNode)
             n4.get("parts")
@@ -609,7 +619,7 @@ class RecognitionResultIT extends IntegrationTestBase {
     assertInvalidResultFailsCleanly(leader, d4, m4.toEventResult(bucket, p4));
 
     DraftFixture d5 = createRunningTwoPartDraft(leader, "F11-nul-payload-key");
-    Artifact a5 = NotationJsonFixtures.twoPartStandard(d5.jobId(), d5.versionId(), d5.fileId());
+    Artifact a5 = twoPartStandard(d5);
     ObjectNode n5 = NotationJsonFixtures.parseObject(a5.bytes());
     ((ObjectNode)
             n5.get("parts")
@@ -627,7 +637,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 5. NUL in sourcePosition and overlong stableKey
     DraftFixture d6 = createRunningTwoPartDraft(leader, "F11-nul-sourcepos");
-    Artifact a6 = NotationJsonFixtures.twoPartStandard(d6.jobId(), d6.versionId(), d6.fileId());
+    Artifact a6 = twoPartStandard(d6);
     ObjectNode n6 = NotationJsonFixtures.parseObject(a6.bytes());
     ((ObjectNode)
             n6.get("parts")
@@ -644,7 +654,7 @@ class RecognitionResultIT extends IntegrationTestBase {
     assertInvalidResultFailsCleanly(leader, d6, m6.toEventResult(bucket, p6));
 
     DraftFixture d7 = createRunningTwoPartDraft(leader, "F11-long-key");
-    Artifact a7 = NotationJsonFixtures.twoPartStandard(d7.jobId(), d7.versionId(), d7.fileId());
+    Artifact a7 = twoPartStandard(d7);
     ObjectNode n7 = NotationJsonFixtures.parseObject(a7.bytes());
     ((ObjectNode) n7.get("parts").get(0).get("measures").get(0))
         .put("stableKey", "m-" + "k".repeat(260));
@@ -655,7 +665,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 6. Positive control: valid surrogate pair (musical G-clef U+1D11E) persists cleanly.
     DraftFixture ok = createRunningTwoPartDraft(leader, "F11-valid-unicode");
-    Artifact baseOk = NotationJsonFixtures.twoPartStandard(ok.jobId(), ok.versionId(), ok.fileId());
+    Artifact baseOk = twoPartStandard(ok);
     ObjectNode nodeOk = NotationJsonFixtures.parseObject(baseOk.bytes());
     ((ObjectNode)
             nodeOk
@@ -699,7 +709,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 1. 1e-20000 in valuePayload (double -> 0.0, but PostgreSQL jsonb rejects numeric overflow)
     DraftFixture d1 = createRunningTwoPartDraft(leader, "F12-numeric-payload");
-    Artifact a1 = NotationJsonFixtures.twoPartStandard(d1.jobId(), d1.versionId(), d1.fileId());
+    Artifact a1 = twoPartStandard(d1);
     String raw1 = new String(a1.bytes(), StandardCharsets.UTF_8);
     String overflowPayloadJson = raw1.replace("\"beats\":4", "\"beats\":4,\"tiny\":1e-20000");
     assertThat(overflowPayloadJson).isNotEqualTo(raw1);
@@ -712,7 +722,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 2. 1e-20000 in sourcePosition
     DraftFixture d2 = createRunningTwoPartDraft(leader, "F12-numeric-sourcepos");
-    Artifact a2 = NotationJsonFixtures.twoPartStandard(d2.jobId(), d2.versionId(), d2.fileId());
+    Artifact a2 = twoPartStandard(d2);
     String raw2 = new String(a2.bytes(), StandardCharsets.UTF_8);
     String overflowSourcePosJson =
         raw2.replaceFirst("\"bbox\":null", "\"bbox\":null,\"tiny\":1e-20000");
@@ -726,7 +736,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 3. Duplicate object keys in notation.json
     DraftFixture d3 = createRunningTwoPartDraft(leader, "F12-dup-keys");
-    Artifact a3 = NotationJsonFixtures.twoPartStandard(d3.jobId(), d3.versionId(), d3.fileId());
+    Artifact a3 = twoPartStandard(d3);
     String raw3 = new String(a3.bytes(), StandardCharsets.UTF_8);
     String dupKeysJson = raw3.replace("\"beats\":4", "\"beats\":4,\"beats\":3");
     assertThat(dupKeysJson).isNotEqualTo(raw3);
@@ -738,7 +748,7 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     // 4. Null resultRef on JobOutcome -> FAILED result_invalid, zero DB writes
     DraftFixture d4 = createRunningTwoPartDraft(leader, "F12-null-resultref");
-    Artifact a4 = NotationJsonFixtures.twoPartStandard(d4.jobId(), d4.versionId(), d4.fileId());
+    Artifact a4 = twoPartStandard(d4);
     String p4 = NotationJsonFixtures.attemptPrefix(d4.versionId(), d4.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, p4, a4);
     final List<Map<String, Object>> outboxBefore = outboxRows(d4.jobId());
@@ -776,8 +786,7 @@ class RecognitionResultIT extends IntegrationTestBase {
     // 1. Invalid 1e-20000 payload inside an outer transaction: active Hikari connections stay 1
     // and the outer transaction remains healthy after savepoint rollback.
     DraftFixture bad = createRunningTwoPartDraft(leader, "F14-bad");
-    Artifact baseBad =
-        NotationJsonFixtures.twoPartStandard(bad.jobId(), bad.versionId(), bad.fileId());
+    Artifact baseBad = twoPartStandard(bad);
     String rawBad = new String(baseBad.bytes(), StandardCharsets.UTF_8);
     String overflowJson = rawBad.replace("\"beats\":4", "\"beats\":4,\"tiny\":1e-20000");
     Artifact mutatedBad =
@@ -810,8 +819,7 @@ class RecognitionResultIT extends IntegrationTestBase {
     // 2. Valid payload inside an outer transaction: active Hikari connections stay 1 and rows
     // persist cleanly.
     DraftFixture good = createRunningTwoPartDraft(leader, "F14-good");
-    Artifact goodNotation =
-        NotationJsonFixtures.twoPartStandard(good.jobId(), good.versionId(), good.fileId());
+    Artifact goodNotation = twoPartStandard(good);
     String goodPrefix = NotationJsonFixtures.attemptPrefix(good.versionId(), good.jobId(), 1);
     NotationJsonFixtures.putAttemptOutputs(storage, goodPrefix, goodNotation);
     JobView goodJobView = JobView.of(jobService.get(good.jobId()));
@@ -831,6 +839,190 @@ class RecognitionResultIT extends IntegrationTestBase {
 
     assertThat(measures.countByVersionId(good.versionId())).isEqualTo(6L);
     assertThat(elements.findByVersionId(good.versionId())).hasSize(10);
+  }
+
+  /**
+   * Hardening AT-11: measures and elements are mapped by {@code parts[].scorePartId} rather than by
+   * {@code ScorePart} ID order.
+   */
+  @Test
+  void mapsPartsByScorePartId() throws Exception {
+    Account leader = auth.newAccount("hardening-at11-leader");
+    DraftFixture draft = createRunningTwoPartDraft(leader, "Hardening-AT-11");
+    String bucket = storageProperties.bucket();
+
+    Map<String, Object> sourcePos = Map.of("fileOrder", 0);
+    Map<String, Object> notePayload =
+        Map.of(
+            "pitch",
+            Map.of("step", "C", "alter", 0, "octave", 4),
+            "noteType",
+            "quarter",
+            "dots",
+            0,
+            "voice",
+            1,
+            "staff",
+            1);
+
+    // parts[0]: partIndex 0, scorePartId = P2, 3 measures.
+    List<MeasureInput> p2MeasureInputs =
+        List.of(
+            new MeasureInput(
+                "m-0-1",
+                "1",
+                1,
+                List.of(
+                    new ElementInput(
+                        "e-0-1-1",
+                        ElementType.NOTE,
+                        0.0,
+                        1.0,
+                        notePayload,
+                        sourcePos,
+                        RecognitionStatus.RECOGNIZED))),
+            new MeasureInput(
+                "m-0-2",
+                "2",
+                2,
+                List.of(
+                    new ElementInput(
+                        "e-0-2-1",
+                        ElementType.NOTE,
+                        0.0,
+                        1.0,
+                        notePayload,
+                        sourcePos,
+                        RecognitionStatus.RECOGNIZED))),
+            new MeasureInput(
+                "m-0-3",
+                "3",
+                3,
+                List.of(
+                    new ElementInput(
+                        "e-0-3-1",
+                        ElementType.NOTE,
+                        0.0,
+                        1.0,
+                        notePayload,
+                        sourcePos,
+                        RecognitionStatus.RECOGNIZED))));
+
+    // parts[1]: partIndex 1, scorePartId = P1, 1 measure.
+    List<MeasureInput> p1MeasureInputs =
+        List.of(
+            new MeasureInput(
+                "m-1-1",
+                "1",
+                1,
+                List.of(
+                    new ElementInput(
+                        "e-1-1-1",
+                        ElementType.NOTE,
+                        0.0,
+                        1.0,
+                        notePayload,
+                        sourcePos,
+                        RecognitionStatus.RECOGNIZED))));
+
+    Artifact notation =
+        NotationJsonFixtures.fromParts(
+            draft.jobId(),
+            draft.versionId(),
+            draft.fileId(),
+            List.of(
+                new PartInput(0, draft.part2Id(), "Part 2", p2MeasureInputs),
+                new PartInput(1, draft.part1Id(), "Part 1", p1MeasureInputs)));
+    String prefix = NotationJsonFixtures.attemptPrefix(draft.versionId(), draft.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, prefix, notation);
+
+    Instant startedAt = NOW.plusSeconds(1);
+    assertThat(
+            jobService.onEvent(
+                succeededEvent(
+                    draft.jobId(),
+                    draft.versionId(),
+                    1,
+                    startedAt,
+                    startedAt.plusSeconds(15),
+                    notation.toEventResult(bucket, prefix))))
+        .isEqualTo(EventResult.APPLIED);
+
+    JobView completed = JobView.of(jobService.get(draft.jobId()));
+    assertThat(completed.status()).isEqualTo(JobStatus.SUCCEEDED);
+    assertThat(completed.errorCode()).isNull();
+    assertThat(completed.resultRef()).isEqualTo(prefix);
+
+    List<Measure> p2Measures =
+        measures.findByVersionIdAndScorePartIdOrderByPlayOrderAscIdAsc(
+            draft.versionId(), draft.part2Id());
+    List<Measure> p1Measures =
+        measures.findByVersionIdAndScorePartIdOrderByPlayOrderAscIdAsc(
+            draft.versionId(), draft.part1Id());
+
+    assertThat(p2Measures).hasSize(3);
+    assertThat(p2Measures)
+        .extracting(Measure::getStableKey)
+        .containsExactly("m-0-1", "m-0-2", "m-0-3");
+    assertThat(p2Measures)
+        .allSatisfy(m -> assertThat(m.getScorePartId()).isEqualTo(draft.part2Id()));
+
+    assertThat(p1Measures).hasSize(1);
+    assertThat(p1Measures).extracting(Measure::getStableKey).containsExactly("m-1-1");
+    assertThat(p1Measures)
+        .allSatisfy(m -> assertThat(m.getScorePartId()).isEqualTo(draft.part1Id()));
+
+    List<MusicElement> allElements = elements.findByVersionId(draft.versionId());
+    assertThat(allElements).hasSize(4);
+  }
+
+  /**
+   * Hardening AT-12: foreign, duplicate, or missing {@code parts[].scorePartId} fails permanently
+   * with {@code FAILED result_invalid} and writes zero measures or elements.
+   */
+  @Test
+  void rejectsInvalidScorePartIds() throws Exception {
+    Account leader = auth.newAccount("hardening-at12-leader");
+    String bucket = storageProperties.bucket();
+
+    // Unrelated score whose ScorePart ID must be rejected on another score's version.
+    UUID otherGroupId = org.createOrchestra(leader, "오케스트라-Hardening-AT-12-other-" + Ids.next());
+    UUID otherScoreId = scores.createScore(leader, otherGroupId, "다른-악보");
+    UUID foreignPartId = scores.createScorePart(leader, otherScoreId, "Foreign Part");
+
+    // 1. Foreign scorePartId belonging to another score.
+    DraftFixture d1 = createRunningTwoPartDraft(leader, "Hardening-AT-12-foreign");
+    Artifact foreignArtifact =
+        NotationJsonFixtures.twoPartStandard(
+            d1.jobId(), d1.versionId(), d1.fileId(), d1.part1Id(), foreignPartId);
+    String p1 = NotationJsonFixtures.attemptPrefix(d1.versionId(), d1.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p1, foreignArtifact);
+    assertInvalidResultFailsCleanly(leader, d1, foreignArtifact.toEventResult(bucket, p1));
+
+    // 2. Duplicate scorePartId (same ScorePart ID twice).
+    DraftFixture d2 = createRunningTwoPartDraft(leader, "Hardening-AT-12-dup");
+    Artifact duplicateArtifact =
+        NotationJsonFixtures.twoPartStandard(
+            d2.jobId(), d2.versionId(), d2.fileId(), d2.part1Id(), d2.part1Id());
+    String p2 = NotationJsonFixtures.attemptPrefix(d2.versionId(), d2.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p2, duplicateArtifact);
+    assertInvalidResultFailsCleanly(leader, d2, duplicateArtifact.toEventResult(bucket, p2));
+
+    // 3. Missing scorePartId.
+    DraftFixture d3 = createRunningTwoPartDraft(leader, "Hardening-AT-12-missing");
+    Artifact base3 = twoPartStandard(d3);
+    ObjectNode node3 = NotationJsonFixtures.parseObject(base3.bytes());
+    ((ObjectNode) node3.get("parts").get(0)).remove("scorePartId");
+    ((ObjectNode) node3.get("parts").get(1)).remove("scorePartId");
+    Artifact missingArtifact = NotationJsonFixtures.fromNode(node3, base3.summary());
+    String p3 = NotationJsonFixtures.attemptPrefix(d3.versionId(), d3.jobId(), 1);
+    NotationJsonFixtures.putAttemptOutputs(storage, p3, missingArtifact);
+    assertInvalidResultFailsCleanly(leader, d3, missingArtifact.toEventResult(bucket, p3));
+  }
+
+  private static Artifact twoPartStandard(DraftFixture draft) {
+    return NotationJsonFixtures.twoPartStandard(
+        draft.jobId(), draft.versionId(), draft.fileId(), draft.part1Id(), draft.part2Id());
   }
 
   private void assertInvalidResultFailsCleanly(
