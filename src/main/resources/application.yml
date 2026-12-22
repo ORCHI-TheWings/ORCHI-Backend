@@ -1,10 +1,10 @@
 spring:
   application:
-    name: orci-backend
+    name: orchi-backend
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/orci}
-    username: ${DB_USER:orci}
-    password: ${DB_PASSWORD:orci}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/orchi}
+    username: ${DB_USER:orchi}
+    password: ${DB_PASSWORD:orchi}
   jpa:
     hibernate:
       # Flyway owns the schema (src/main/resources/db/migration); Hibernate only checks it.
@@ -14,7 +14,7 @@ spring:
 server:
   port: 8080
 
-orci:
+orchi:
   jwt:
     # HMAC key of the access tokens, at least 32 bytes. Required, no default: the application
     # does not start without JWT_SECRET. Local runs take it from .env (see .env.example).
@@ -29,7 +29,7 @@ orci:
     endpoint: ${STORAGE_ENDPOINT:http://localhost:9000}
     public-endpoint: ${STORAGE_PUBLIC_ENDPOINT:http://localhost:9000}
     region: ${STORAGE_REGION:us-east-1}
-    bucket: ${STORAGE_BUCKET:orci}
+    bucket: ${STORAGE_BUCKET:orchi}
     # Required, no default: the application does not start without STORAGE_ACCESS_KEY and
     # STORAGE_SECRET_KEY. Local runs take them from .env (see .env.example).
     access-key: ${STORAGE_ACCESS_KEY:}
@@ -42,25 +42,25 @@ orci:
     dispatch-wait-limit: ${JOBS_DISPATCH_WAIT_LIMIT:30m}
     dispatch-types: ${JOBS_DISPATCH_TYPES:RECOGNITION}
   ai:
-    enabled: ${ORCI_AI_ENABLED:false}
-    route: ${ORCI_AI_ROUTE:DIRECT}
-    notation-max-bytes: ${ORCI_AI_NOTATION_MAX_BYTES:10MB}
+    enabled: ${ORCHI_AI_ENABLED:false}
+    route: ${ORCHI_AI_ROUTE:DIRECT}
+    notation-max-bytes: ${ORCHI_AI_NOTATION_MAX_BYTES:10MB}
     sqs:
-      endpoint: ${ORCI_AI_SQS_ENDPOINT:http://localhost:9324}
-      region: ${ORCI_AI_SQS_REGION:us-east-1}
-      access-key: ${ORCI_AI_SQS_ACCESS_KEY:x}
-      secret-key: ${ORCI_AI_SQS_SECRET_KEY:x}
-      api-call-timeout: ${ORCI_AI_SQS_API_CALL_TIMEOUT:30s}
-      api-call-attempt-timeout: ${ORCI_AI_SQS_API_CALL_ATTEMPT_TIMEOUT:25s}
+      endpoint: ${ORCHI_AI_SQS_ENDPOINT:http://localhost:9324}
+      region: ${ORCHI_AI_SQS_REGION:us-east-1}
+      access-key: ${ORCHI_AI_SQS_ACCESS_KEY:x}
+      secret-key: ${ORCHI_AI_SQS_SECRET_KEY:x}
+      api-call-timeout: ${ORCHI_AI_SQS_API_CALL_TIMEOUT:30s}
+      api-call-attempt-timeout: ${ORCHI_AI_SQS_API_CALL_ATTEMPT_TIMEOUT:25s}
     queues:
-      restoration: ${ORCI_AI_QUEUE_RESTORATION:orci-restoration-requests}
-      recognition: ${ORCI_AI_QUEUE_RECOGNITION:orci-recognition-requests}
-      events: ${ORCI_AI_QUEUE_EVENTS:orci-job-events}
-    relay-interval: ${ORCI_AI_RELAY_INTERVAL:1s}
-    relay-backoff-initial: ${ORCI_AI_RELAY_BACKOFF_INITIAL:2s}
-    relay-backoff-max: ${ORCI_AI_RELAY_BACKOFF_MAX:1m}
-    watchdog-interval: ${ORCI_AI_WATCHDOG_INTERVAL:1m}
-    event-wait: ${ORCI_AI_EVENT_WAIT:20s}
+      restoration: ${ORCHI_AI_QUEUE_RESTORATION:orchi-restoration-requests}
+      recognition: ${ORCHI_AI_QUEUE_RECOGNITION:orchi-recognition-requests}
+      events: ${ORCHI_AI_QUEUE_EVENTS:orchi-job-events}
+    relay-interval: ${ORCHI_AI_RELAY_INTERVAL:1s}
+    relay-backoff-initial: ${ORCHI_AI_RELAY_BACKOFF_INITIAL:2s}
+    relay-backoff-max: ${ORCHI_AI_RELAY_BACKOFF_MAX:1m}
+    watchdog-interval: ${ORCHI_AI_WATCHDOG_INTERVAL:1m}
+    event-wait: ${ORCHI_AI_EVENT_WAIT:20s}
 
 springdoc:
   api-docs:

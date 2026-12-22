@@ -1,9 +1,9 @@
 # Test-only settings. Spring Boot reads classpath:/config/application.yml in addition to the main
 # src/main/resources/application.yml and lets it win, so tests run without environment variables.
-orci:
+orchi:
   jwt:
     # Known test key; the main configuration has no default and requires JWT_SECRET.
-    secret: test-only-orci-jwt-secret-not-for-deployment
+    secret: test-only-orchi-jwt-secret-not-for-deployment
   storage:
     # Test-only defaults; IntegrationTestBase overrides these with the MinIO test container.
     access-key: test-only-storage-access-key

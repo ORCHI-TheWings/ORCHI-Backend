@@ -4,7 +4,7 @@ info:
   title: 합주온 API
   version: 1.2.0
   description: |-
-    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.2 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 82개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
+    합주온(Orchi) 앱 서버 API. 원본 명세는 `api-spec.md` v1.2 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 82개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
 
     ## 공통 규칙
 
@@ -1291,7 +1291,7 @@ paths:
                         type: string
                         enum: [ BASE_VERSION_REQUIRED, INVALID_BASE_VERSION, DRAFT_ALREADY_OPEN ]
               example:
-                type: https://orci.app/problems/draft-already-open
+                type: https://orchi.app/problems/draft-already-open
                 title: 다른 편집자의 초안이 열려 있습니다
                 status: 409
                 detail: 이 악보에는 이미 열린 초안이 있습니다.

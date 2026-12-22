@@ -8,9 +8,9 @@ services:
   postgres:
     image: postgres:17
     environment:
-      POSTGRES_DB: ${DB_NAME:-orci}
-      POSTGRES_USER: ${DB_USER:-orci}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-orci}
+      POSTGRES_DB: ${DB_NAME:-orchi}
+      POSTGRES_USER: ${DB_USER:-orchi}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-orchi}
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
@@ -48,9 +48,9 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8080"
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-orci}
-      DB_USER: ${DB_USER:-orci}
-      DB_PASSWORD: ${DB_PASSWORD:-orci}
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-orchi}
+      DB_USER: ${DB_USER:-orchi}
+      DB_PASSWORD: ${DB_PASSWORD:-orchi}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
@@ -58,24 +58,24 @@ services:
       STORAGE_ENDPOINT: http://minio:9000
       STORAGE_PUBLIC_ENDPOINT: ${STORAGE_PUBLIC_ENDPOINT:-http://localhost:9000}
       STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
-      STORAGE_BUCKET: ${STORAGE_BUCKET:-orci}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-orchi}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:?set STORAGE_ACCESS_KEY in .env}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:?set STORAGE_SECRET_KEY in .env}
       STORAGE_URL_TTL: ${STORAGE_URL_TTL:-10m}
-      ORCI_AI_ENABLED: ${ORCI_AI_ENABLED:-false}
-      ORCI_AI_ROUTE: ${ORCI_AI_ROUTE:-DIRECT}
+      ORCHI_AI_ENABLED: ${ORCHI_AI_ENABLED:-false}
+      ORCHI_AI_ROUTE: ${ORCHI_AI_ROUTE:-DIRECT}
       # Default empty inside the container (AI is off by default; localhost would target app itself).
       # Local overlay sets http://elasticmq:9324 (compose.ai-local.yaml); deployment sets https://queue.<domain>.
-      ORCI_AI_SQS_ENDPOINT: ${ORCI_AI_SQS_ENDPOINT:-}
-      ORCI_AI_SQS_REGION: ${ORCI_AI_SQS_REGION:-us-east-1}
-      ORCI_AI_SQS_ACCESS_KEY: ${ORCI_AI_SQS_ACCESS_KEY:-x}
-      ORCI_AI_SQS_SECRET_KEY: ${ORCI_AI_SQS_SECRET_KEY:-x}
-      ORCI_AI_QUEUE_RESTORATION: ${ORCI_AI_QUEUE_RESTORATION:-orci-restoration-requests}
-      ORCI_AI_QUEUE_RECOGNITION: ${ORCI_AI_QUEUE_RECOGNITION:-orci-recognition-requests}
-      ORCI_AI_QUEUE_EVENTS: ${ORCI_AI_QUEUE_EVENTS:-orci-job-events}
-      ORCI_AI_RELAY_INTERVAL: ${ORCI_AI_RELAY_INTERVAL:-1s}
-      ORCI_AI_WATCHDOG_INTERVAL: ${ORCI_AI_WATCHDOG_INTERVAL:-1m}
-      ORCI_AI_EVENT_WAIT: ${ORCI_AI_EVENT_WAIT:-20s}
+      ORCHI_AI_SQS_ENDPOINT: ${ORCHI_AI_SQS_ENDPOINT:-}
+      ORCHI_AI_SQS_REGION: ${ORCHI_AI_SQS_REGION:-us-east-1}
+      ORCHI_AI_SQS_ACCESS_KEY: ${ORCHI_AI_SQS_ACCESS_KEY:-x}
+      ORCHI_AI_SQS_SECRET_KEY: ${ORCHI_AI_SQS_SECRET_KEY:-x}
+      ORCHI_AI_QUEUE_RESTORATION: ${ORCHI_AI_QUEUE_RESTORATION:-orchi-restoration-requests}
+      ORCHI_AI_QUEUE_RECOGNITION: ${ORCHI_AI_QUEUE_RECOGNITION:-orchi-recognition-requests}
+      ORCHI_AI_QUEUE_EVENTS: ${ORCHI_AI_QUEUE_EVENTS:-orchi-job-events}
+      ORCHI_AI_RELAY_INTERVAL: ${ORCHI_AI_RELAY_INTERVAL:-1s}
+      ORCHI_AI_WATCHDOG_INTERVAL: ${ORCHI_AI_WATCHDOG_INTERVAL:-1m}
+      ORCHI_AI_EVENT_WAIT: ${ORCHI_AI_EVENT_WAIT:-20s}
 
 volumes:
   postgres-data:
