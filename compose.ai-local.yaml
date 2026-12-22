@@ -2,14 +2,14 @@
 # Run dependencies only for `./gradlew bootRun` with AI enabled:
 #   docker compose -f compose.yaml -f compose.ai-local.yaml up -d postgres minio elasticmq
 #   set -a; source .env; set +a
-#   ORCI_AI_ENABLED=true ./gradlew bootRun
+#   ORCHI_AI_ENABLED=true ./gradlew bootRun
 # Or run the full local stack including the backend container:
 #   docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
 services:
   elasticmq:
     image: softwaremill/elasticmq-native:1.7.1
     ports:
-      - "127.0.0.1:${ORCI_AI_SQS_PORT:-9324}:9324"
+      - "127.0.0.1:${ORCHI_AI_SQS_PORT:-9324}:9324"
     volumes:
       - ./deploy/elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
     healthcheck:
@@ -23,5 +23,5 @@ services:
       elasticmq:
         condition: service_healthy
     environment:
-      ORCI_AI_ENABLED: "true"
-      ORCI_AI_SQS_ENDPOINT: http://elasticmq:9324
+      ORCHI_AI_ENABLED: "true"
+      ORCHI_AI_SQS_ENDPOINT: http://elasticmq:9324

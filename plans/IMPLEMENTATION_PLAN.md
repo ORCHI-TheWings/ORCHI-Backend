@@ -1,8 +1,8 @@
-# ORCI 백엔드 v1 구현 계획
+# ORCHI 백엔드 v1 구현 계획
 
 작성일 2026-12-14. 2026-12-17에 AI 연동 명세 계약 2를 반영해 기능 2개(9, 10번)를 더했다. 상태: 기능 1–5를 병합했고, 기능 6부터 AI 연동을 반영한 계획으로 진행한다.
 
-이 문서는 사람이 읽기 위한 요약본이고, 저장소에 커밋해서 진행 상태를 함께 관리한다. 실행에 쓰는 원본은 `plan/orci-backend-v1.md`(plan-loop 작업 파일, `.gitignore` 대상이라 커밋하지 않음)이고, 시나리오 83개의 정확한 입력과 기대 결과는 그 파일에 있다. 두 문서가 다르면 원본이 맞다. 원본은 기능을 노드 번호(N1–N14)로 부르며, 이 문서의 9·10번이 N13·N14, 11–14번이 N9–N12다.
+이 문서는 사람이 읽기 위한 요약본이고, 저장소에 커밋해서 진행 상태를 함께 관리한다. 실행에 쓰는 원본은 `plan/orchi-backend-v1.md`(plan-loop 작업 파일, `.gitignore` 대상이라 커밋하지 않음)이고, 시나리오 83개의 정확한 입력과 기대 결과는 그 파일에 있다. 두 문서가 다르면 원본이 맞다. 원본은 기능을 노드 번호(N1–N14)로 부르며, 이 문서의 9·10번이 N13·N14, 11–14번이 N9–N12다.
 
 ## 진행 상태
 
@@ -34,11 +34,11 @@
 - [x] 병합된 `main`에서 시나리오 83개 재실행 (Smoke·AI Smoke 포함)
 - [x] 전체 변경 최종 리뷰 (지적 반영 #27, 재리뷰 승인)
 
-후속 개선(리뷰에서 넘긴 low·우려 해소, 계획 `plan/orci-backend-hardening.md`). 체크 규칙은 위와 같다.
+후속 개선(리뷰에서 넘긴 low·우려 해소, 계획 `plan/orchi-backend-hardening.md`). 체크 규칙은 위와 같다.
 
 | # | 작업 | 브랜치 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| H1 | 명세 동기화 v1.1 (ORCI-Docs PR #7·#8 반영, 계약 사본 일치) | `chore/docs-v1.1-sync` | [x] | [x] | [x] | [x] | #29 |
+| H1 | 명세 동기화 v1.1 (ORCHI-Docs PR #7·#8 반영, 계약 사본 일치) | `chore/docs-v1.1-sync` | [x] | [x] | [x] | [x] | #29 |
 | H2 | L1 폐기된 버전의 진행 중 작업 취소, 닫힌 버전 결과 거부 | `fix/cancel-jobs-on-discard` | [x] | [x] | [x] | [x] | #30 |
 | H3 | L2 AI 이벤트 소비 루프 지수 백오프·로그 축소 | `fix/ai-consumer-backoff` | [x] | [x] | [x] | [x] | #31 |
 | H4 | L3 refresh 토큰을 보관 기준 시각 뒤에 삭제 | `fix/refresh-token-retention` | [x] | [x] | [x] | [x] | #32 |
@@ -50,7 +50,7 @@
 
 앱이 API 명세 v1.0의 81개 연산과 팀이 더한 전체 기간 연습시간 조회(D20), 합계 82개 연산을 `/api/v1`에서 명세대로 쓸 수 있게 한다. 인식 작업은 AI 연동 명세 계약 2대로 AI 서버의 큐에 보내고, 결과를 받아 마디·요소로 적재한다.
 
-기준 문서는 `docs/architecture/orci-service-design/`의 `api-spec.md`, `openapi.yaml`, `erd.mmd`(개정 18), `entities.md`(v0.17)와 `docs/architecture/orci-be2ai/`의 `ai-backend-spec.md`(계약 2), `ai-backend-mvp.md`다. AI 연동 명세는 ORCI-Docs 브랜치 `docs/ai-backend-integration-spec`의 커밋 `83b690f`를 기준으로 한다(`main`에 병합 전 초안).
+기준 문서는 `docs/architecture/orchi-service-design/`의 `api-spec.md`, `openapi.yaml`, `erd.mmd`(개정 18), `entities.md`(v0.17)와 `docs/architecture/orchi-be2ai/`의 `ai-backend-spec.md`(계약 2), `ai-backend-mvp.md`다. AI 연동 명세는 ORCHI-Docs 브랜치 `docs/ai-backend-integration-spec`의 커밋 `83b690f`를 기준으로 한다(`main`에 병합 전 초안).
 
 ## 2. 범위
 
@@ -77,7 +77,7 @@
 
 ### 워커가 배포되기 전의 제약
 
-AI 연동은 설정 `orci.ai.enabled`로 켠다(기본은 꺼짐). 꺼져 있거나 AI 서버의 인식 워커가 아직 없으면 인식 작업이 `QUEUED`에 머문다. 그래서 파일을 등록한 버전의 준비 상태가 `RECOGNIZING`에서 바뀌지 않고, 요소 편집과 연습 세션 시작이 `409 VERSION_NOT_READY`로 막힌다. 자동 테스트는 픽스처(기능 8)와 가짜 워커(기능 10)로 인식 완료 상태를 만든다. 둘 다 실제 결과 소비와 같은 서비스 메서드를 호출한다.
+AI 연동은 설정 `orchi.ai.enabled`로 켠다(기본은 꺼짐). 꺼져 있거나 AI 서버의 인식 워커가 아직 없으면 인식 작업이 `QUEUED`에 머문다. 그래서 파일을 등록한 버전의 준비 상태가 `RECOGNIZING`에서 바뀌지 않고, 요소 편집과 연습 세션 시작이 `409 VERSION_NOT_READY`로 막힌다. 자동 테스트는 픽스처(기능 8)와 가짜 워커(기능 10)로 인식 완료 상태를 만든다. 둘 다 실제 결과 소비와 같은 서비스 메서드를 호출한다.
 
 ## 3. 확정한 결정
 
@@ -100,7 +100,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 
 ## 4. 구조
 
-패키지는 `com.thewings.orci` 아래에 ERD의 패키지 구분을 따른다.
+패키지는 `com.thewings.orchi` 아래에 ERD의 패키지 구분을 따른다.
 
 | 패키지 | 담는 것 |
 | --- | --- |
@@ -203,14 +203,14 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG9 | 리포트 payload v1 형식(평가한 마디, 항목별 판정 수, 문제 구간)을 백엔드가 정한다 |
 | SG10 | 계약 테스트는 저장소에 넣어 둔 `openapi.yaml` 사본을 읽는다. CI는 서브모듈을 받지 않는다 |
 | SG11 | 로그아웃에 남의 토큰이나 모르는 토큰을 보내면 아무 일 없이 `204` |
-| SG13 | 인식한 파트 수와 악보의 파트 수가 다르면 `result_invalid`. 결과 파트는 요청에 보낸 `scorePartId`로 대응한다(AI 연동 명세 §6.6, ORCI-Docs PR #9) |
+| SG13 | 인식한 파트 수와 악보의 파트 수가 다르면 `result_invalid`. 결과 파트는 요청에 보낸 `scorePartId`로 대응한다(AI 연동 명세 §6.6, ORCHI-Docs PR #9) |
 | SG14 | 읽을 수 없는 이벤트와 DB에 없는 작업의 이벤트는 로그를 남기고 지운다 |
 | SG15 | 재시도 지연은 outbox 행에 남기고 SQS `DelaySeconds`로 보낸다 |
 | SG16 | 실패한 시도의 결과는 작업이 끝난 뒤 지운다. 지우지 못한 것은 보관 삭제가 작업 접두사째 지운다 |
-| SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
+| SG17 | AI 연동 설정 `orchi.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 | SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
-| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다(이후 v1.2, ORCI-Docs PR #10) |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCHI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다(이후 v1.2, ORCHI-Docs PR #10) |
 
 ## 9. 알아 둘 위험
 
@@ -221,7 +221,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 - 리뷰어 에이전트의 승인은 GitHub 승인 기록이 아니라 PR 댓글로 남는다.
 - 기능은 번호 순서로만 병합된다. 한 기능의 리뷰가 길어지면 뒤 기능이 기다린다.
 - `docs/backend/auth-contract.md`는 기능 2가 병합되면 내용이 틀려진다. 그때 지우거나 새 계약으로 바꾼다.
-- AI 연동 명세는 ORCI-Docs `83b690f`로 고정했지만 AI 파트와 합의하기 전이다. `notation.json` 형식이 바뀌면 기능 9가 바뀐다.
+- AI 연동 명세는 ORCHI-Docs `83b690f`로 고정했지만 AI 파트와 합의하기 전이다. `notation.json` 형식이 바뀌면 기능 9가 바뀐다.
 - ElasticMQ는 메시지를 메모리에만 둔다. 브로커가 재시작하면 대기 중인 요청이 사라지고, 감시가 30분 뒤 다시 발행한다.
 - 큐 연결은 백엔드 서버 IP 허용 목록에 기댄다. 배포 전에 백엔드 서버 IP를 고정해야 한다.
 

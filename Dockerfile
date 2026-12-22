@@ -13,9 +13,9 @@ RUN chmod +x gradlew \
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-RUN addgroup -S orci && adduser -S -G orci orci
+RUN addgroup -S orchi && adduser -S -G orchi orchi
 COPY --from=build /workspace/app.jar app.jar
 
-USER orci
+USER orchi
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
