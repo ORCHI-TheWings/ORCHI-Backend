@@ -66,17 +66,32 @@ class AnnotationReadIT extends IntegrationTestBase {
     UUID scoreId = scores.createScore(leader, part, "S");
     UUID va = versions.createFirstDraft(leader, scoreId);
 
-    // 2 SHARED annotations written by draft author L before publishing VA.
-    JsonNode shared1 = createAnnotation(leader, va, "SHARED", "포르테");
-    JsonNode shared2 = createAnnotation(leader, va, "SHARED", "크레센도");
+    // 2 SHARED annotations saved by L together with publishing VA.
+    versions.saveEdits(
+        leader,
+        va,
+        Map.of(
+            "baseVersionStatus",
+            "DRAFT",
+            "annotations",
+            Map.of("create", List.of(sharedMemo("포르테"), sharedMemo("크레센도")))));
+    JsonNode sharedList =
+        objectMapper.readTree(
+            mvc.perform(
+                    get("/api/v1/score-versions/" + va + "/annotations")
+                        .with(bearer(leader.accessToken())))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8));
+    assertThat(sharedList).hasSize(2);
+    final JsonNode shared1 = sharedList.get(0);
     final String shared1Id = shared1.get("annotationId").asString();
-    final String shared2Id = shared2.get("annotationId").asString();
-
-    versions.publish(leader, va);
+    final String shared2Id = sharedList.get(1).get("annotationId").asString();
 
     // M1 writes PRIVATE P1, M2 writes PRIVATE P2 on ACTIVE version VA.
-    JsonNode p1 = createAnnotation(member1, va, "PRIVATE", "크게");
-    JsonNode p2 = createAnnotation(member2, va, "PRIVATE", "M2 메모");
+    JsonNode p1 = createPrivate(member1, va, "크게");
+    JsonNode p2 = createPrivate(member2, va, "M2 메모");
     String p1Id = p1.get("annotationId").asString();
     final String p2Id = p2.get("annotationId").asString();
 
@@ -159,23 +174,19 @@ class AnnotationReadIT extends IntegrationTestBase {
         .andExpect(status().isNotFound());
     mvc.perform(delete("/api/v1/annotations/" + p2Id).with(bearer(member1.accessToken())))
         .andExpect(status().isNotFound());
-
-    // Author of SHARED annotation cannot PATCH or DELETE it after version is published -> 409
-    // NOT_DRAFT.
-    mvc.perform(
-            patch("/api/v1/annotations/" + shared1Id)
-                .with(bearer(leader.accessToken()))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"contentPayload\":{\"text\":\"수정\"}}"))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("NOT_DRAFT"));
-    mvc.perform(delete("/api/v1/annotations/" + shared1Id).with(bearer(leader.accessToken())))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("NOT_DRAFT"));
   }
 
-  private JsonNode createAnnotation(Account caller, UUID versionId, String visibility, String text)
-      throws Exception {
+  private static Map<String, Object> sharedMemo(String text) {
+    return Map.of(
+        "annotationType",
+        "MEMO",
+        "sourcePosition",
+        Map.of("page", 0, "x", 1, "y", 2),
+        "contentPayload",
+        Map.of("text", text));
+  }
+
+  private JsonNode createPrivate(Account caller, UUID versionId, String text) throws Exception {
     String body =
         objectMapper.writeValueAsString(
             Map.of(
@@ -186,7 +197,7 @@ class AnnotationReadIT extends IntegrationTestBase {
                 "contentPayload",
                 Map.of("text", text),
                 "visibility",
-                visibility));
+                "PRIVATE"));
     String response =
         mvc.perform(
                 post("/api/v1/score-versions/" + versionId + "/annotations")

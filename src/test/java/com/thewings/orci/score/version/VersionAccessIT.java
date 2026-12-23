@@ -21,7 +21,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
@@ -64,15 +63,17 @@ class VersionAccessIT extends IntegrationTestBase {
     UUID memberMembership = org.addMember(leader, part, member.userId());
     UUID soloGroup = org.createSubGroup(conductor, root, "Q", soloLeader.userId());
 
-    // P's score S: active VA + L's draft VD.
+    // P's scores: S with active VA, SD with L's first draft VD.
     UUID scoreS = scores.createScore(leader, part, "S");
     UUID va = versions.createAndPublishFirst(leader, scoreS);
-    UUID vd = versions.deriveDraft(leader, scoreS, va);
+    UUID vd = versions.createFirstDraft(leader, scores.createScore(leader, part, "SD"));
 
-    // Q's score SQ: active VQ + C's foreign draft VF.
+    // Q's scores: SQ with superseded VQ0 and active VQ, SF with C's foreign first draft VF.
     UUID scoreQ = scores.createScore(soloLeader, soloGroup, "SQ");
-    UUID vq = versions.createAndPublishFirst(soloLeader, scoreQ);
-    UUID vf = versions.deriveDraft(conductor, scoreQ, vq);
+    UUID vq0 = versions.createAndPublishFirst(soloLeader, scoreQ);
+    UUID vq = versions.saveNextVersion(soloLeader, vq0);
+    UUID scoreF = scores.createScore(soloLeader, soloGroup, "SF");
+    UUID vf = versions.createFirstDraft(conductor, scoreF);
 
     // 1. M calling GET /scores/{S}/score-versions -> 403.
     mvc.perform(
@@ -112,7 +113,7 @@ class VersionAccessIT extends IntegrationTestBase {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("FOREIGN_DRAFT_OPEN"))
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/foreign-draft-open"));
-    // Verify Q and SQ's versions are unchanged.
+    // Verify Q and its versions are unchanged.
     mvc.perform(get("/api/v1/part-groups/" + soloGroup).with(bearer(soloLeader.accessToken())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.groupStatus").value("ACTIVE"));
@@ -121,7 +122,7 @@ class VersionAccessIT extends IntegrationTestBase {
     assertThat(scoreVersions.findById(vf).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.DRAFT);
 
-    // 6. C discards VF, then K calls delete-group on Q -> 200 DISCARDED; all versions of SQ
+    // 6. C discards VF, then K calls delete-group on Q -> 200 DISCARDED; all versions of SQ and SF
     // DISCARDED.
     versions.discard(conductor, vf);
     mvc.perform(
@@ -130,10 +131,9 @@ class VersionAccessIT extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.groupStatus").value("DISCARDED"));
 
-    List<ScoreVersion> sqVersions =
-        scoreVersions.findByScoreId(scoreQ, PageRequest.of(0, 10)).getContent();
-    assertThat(sqVersions).hasSize(2);
-    assertThat(sqVersions)
+    List<ScoreVersion> groupVersions = scoreVersions.findByScoreIdIn(List.of(scoreQ, scoreF));
+    assertThat(groupVersions).hasSize(3);
+    assertThat(groupVersions)
         .extracting(ScoreVersion::getVersionStatus)
         .containsOnly(VersionStatus.DISCARDED);
 
@@ -154,7 +154,7 @@ class VersionAccessIT extends IntegrationTestBase {
     UUID scoreId = scores.createScore(leader, group, "S");
 
     UUID v1 = versions.createAndPublishFirst(leader, scoreId);
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
+    UUID v2 = versions.saveNextVersion(leader, v1);
 
     mvc.perform(
             get("/api/v1/scores/" + scoreId + "/score-versions")

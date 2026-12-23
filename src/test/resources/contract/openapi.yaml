@@ -1,10 +1,10 @@
-# 합주온 API — OpenAPI 3.1 변환본. 원본: api-spec.md v1.2 (§1·§1.1·§1.2·§1.4·§2·§5). 2026-12-18
+# 합주온 API — OpenAPI 3.1 변환본. 원본: api-spec.md v1.3 (§1·§1.1·§1.2·§1.4·§2·§5). 2026-12-23
 openapi: 3.1.0
 info:
   title: 합주온 API
-  version: 1.2.0
+  version: 1.3.0
   description: |-
-    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.2 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 82개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
+    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.3 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 76개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
 
     ## 공통 규칙
 
@@ -43,7 +43,7 @@ info:
     | `VIEWER(g)` | g가 요청자 소속 그룹 또는 그 상위 그룹이다 ∨ `MANAGER(g)` — 단원은 자기 그룹·상위 그룹(총보)의 것을, LEADER는 관리 범위 하위 그룹의 것도 본다 | AUTH-005 · SHARE-001 |
     | `HISTORY(v)` | 요청자 본인의 세션이 버전 v를 참조한다. 그룹이 폐기되거나 탈퇴했어도 읽기만 허용 | 활성 버전 1개·PDF 출력 규칙 |
     | `VERSION_VIEWER(v)` | (v가 `ACTIVE` ∧ `VIEWER(소유 그룹)`) ∨ `MANAGER(소유 그룹)` ∨ `HISTORY(v)` — 단원은 활성 버전만, 초안·대체·폐기 버전은 관리자와 이력 경로만 | 활성 버전 1개 규칙 |
-    | `AUTHOR(x)` | 요청자가 x의 작성자다 — 버전은 `createdBy`, 공지·필기는 `authorId`. 버전 수정은 초안만(`409 NOT_DRAFT`) | 초안은 작성자만 수정 |
+    | `AUTHOR(x)` | 요청자가 x의 작성자다 — 버전은 `createdBy`(원본 파일 등록·폐기), 공지·필기는 `authorId`. 편집 저장은 작성자가 아니라 `MANAGER(소유 그룹)`로 판정한다 | 초안 1개 규칙 · E-23 |
     | `ABOVE_AUTHOR(v)` | `MANAGER(소유 그룹)` ∧ 요청자가 LEADER인 그룹이, 작성자의 같은 악단 트리(`rootGroupId`) 활성 소속 그룹의 **엄격한 상위** 그룹이다 (파트장은 지휘자의 초안을 폐기할 수 없다) | 초안 1개 규칙의 `discard` 권한 · 검토 A3 |
 
     "소유 그룹"은 악보의 `Score.groupId`다. 버전 하위 리소스(파일·작업·마디·요소·필기·반주)는 그 버전의 소유 그룹으로 판정한다. `ANY_LEADER`·`MANAGER`·`VIEWER`·`ABOVE_AUTHOR`가 보는 소속은 **`membershipStatus = ACTIVE`인 것만**이다 — 탈퇴한 뒤의 접근은 `HISTORY`(읽기)만 남는다 (검토 A2). 폐기된 그룹은 `VIEWER`·`MANAGER` 대상에서 빠진다.
@@ -52,10 +52,11 @@ info:
 
     | 규칙 | 내용 | 근거 |
     |---|---|---|
-    | 참조 정합성 | 본문의 ID가 같은 버전·악보·파트에 속하는지 쓰기 전에 검증한다 — 세션의 `scorePartId`는 그 버전 악보의 파트, 필기의 `measureId`는 그 버전의 마디, 피드백의 `measureId`는 세션 버전·세션 파트(`scorePartId`)의 마디, 피드백의 `elementId`는 그 마디의 요소, 이동의 `targetGroupId`는 같은 악단 트리. 어긋나면 `400 INVALID_REFERENCE` | 검토 A11 |
+    | 참조 정합성 | 본문의 ID가 같은 버전·악보·파트에 속하는지 쓰기 전에 검증한다 — 세션의 `scorePartId`는 그 버전 악보의 파트, 필기의 `measureId`는 그 버전의 마디, 피드백의 `measureId`는 세션 버전·세션 파트(`scorePartId`)의 마디, 피드백의 `elementId`는 그 마디의 요소, 이동의 `targetGroupId`는 같은 악단 트리, 편집 저장의 모든 ID는 경로 버전의 것. 어긋나면 `400 INVALID_REFERENCE` | 검토 A11 |
     | 멱등 판정 우선 | 앱이 만든 키(`sessionId`, `(sessionId, runNumber)`)로 들어온 생성 요청은 **상태 검사보다 먼저** 기존 행을 찾는다. 있으면 본문이 같을 때 `200` + 기존 결과, 다르면 `409 SESSION_ID_CONFLICT`·`409 RUN_CONFLICT` | 검토 A8 |
     | 연습 시각 | 세션 시작 ≤ 회차 시작 < 회차 종료 ≤ 세션 종료. 어기면 `400 TIMESTAMP_ORDER`. 서버 수신 시각보다 허용치(운영 설정값, 초기 5분)를 넘는 미래 시각은 `400 TIMESTAMP_IN_FUTURE` | E-11 |
-    | 버전 쓰기 직렬화 | 같은 악보의 `publish`·필기 쓰기·파일 등록·PDF 작업 생성은 악보(버전) 단위로 직렬화한다. 배포가 끝난 뒤 이전 버전에 대한 쓰기는 상태 검사로 거부된다(`409 NOT_ACTIVE`·`409 NOT_DRAFT`) | 검토 A6·A7·A9 |
+    | 버전 쓰기 직렬화 | 같은 악보의 편집 저장(배포)·필기 쓰기·파일 등록·PDF 작업 생성은 악보(버전) 단위로 직렬화한다. 배포가 끝난 뒤 이전 버전에 대한 쓰기는 상태 검사로 거부된다(`409 STALE_BASE_VERSION`·`409 NOT_ACTIVE`·`409 NOT_DRAFT`) | 검토 A6·A7·A9 · E-23 |
+    | 편집 저장 | `save-edits`의 편집은 모두 반영되거나 하나도 반영되지 않는다. 앱은 편집 화면을 열 때 본 버전과 그 상태를 함께 보내고, 그 사이 다른 저장이 있었으면 `409 STALE_BASE_VERSION`이다. 같은 요청을 다시 보낸 경우도 여기서 걸린다 | E-23 |
 servers:
   - url: /api/v1
     description: 모든 경로의 접두사 (§1)
@@ -105,8 +106,8 @@ x-permission-predicates:
       meaning: (v가 `ACTIVE` ∧ `VIEWER(소유 그룹)`) ∨ `MANAGER(소유 그룹)` ∨ `HISTORY(v)` — 단원은 활성 버전만, 초안·대체·폐기 버전은 관리자와 이력 경로만
       basis: 활성 버전 1개 규칙
     AUTHOR(x):
-      meaning: 요청자가 x의 작성자다 — 버전은 `createdBy`, 공지·필기는 `authorId`. 버전 수정은 초안만(`409 NOT_DRAFT`)
-      basis: 초안은 작성자만 수정
+      meaning: 요청자가 x의 작성자다 — 버전은 `createdBy`(원본 파일 등록·폐기), 공지·필기는 `authorId`. 편집 저장은 작성자가 아니라 `MANAGER(소유 그룹)`로 판정한다
+      basis: 초안 1개 규칙 · E-23
     ABOVE_AUTHOR(v):
       meaning: "`MANAGER(소유 그룹)` ∧ 요청자가 LEADER인 그룹이, 작성자의 같은 악단 트리(`rootGroupId`) 활성 소속 그룹의 **엄격한 상위** 그룹이다 (파트장은 지휘자의 초안을 폐기할 수 없다)"
       basis: 초안 1개 규칙의 `discard` 권한 · 검토 A3
@@ -406,7 +407,7 @@ paths:
       tags: [ 조직 ]
       summary: 하위 그룹 생성
       operationId: createSubGroup
-      description: "`createSubGroup(name, leader)` — 본문 `name`·`leaderUserId`. leader가 같은 트리에 있으면 이동 처리 (G4)"
+      description: "`createSubGroup(name, leader)` — 본문 `name`·`leaderUserId`. leader가 같은 트리에 있으면 이동 처리 (G4). 하위 그룹의 `kind`는 항상 `ENSEMBLE`이고, 개인 그룹에는 하위 그룹을 만들 수 없다(`409 PERSONAL_GROUP`) (E-22)"
       x-permission: MANAGER(g)
       requestBody:
         required: true
@@ -432,12 +433,24 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`LEADER_SUCCESSOR_REQUIRED` 지정한 사용자가 같은 트리에 있는 다른 그룹의 LEADER임 · `PERSONAL_GROUP` 개인 그룹에는 하위 그룹을 만들 수 없음"
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ProblemDetail"
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [ LEADER_SUCCESSOR_REQUIRED, PERSONAL_GROUP ]
   /part-groups:
     post:
       tags: [ 조직 ]
-      summary: 최상위 그룹(악단) 생성
+      summary: 최상위 그룹 생성
       operationId: createPartGroup
-      description: 악단 생성. 요청자의 LEADER Membership을 함께 만든다 (G3)
+      description: 악단이나 개인 그룹 생성. 요청자의 LEADER Membership을 함께 만든다 (G3). `kind`는 만들 때 정하고 이후 바뀌지 않는다 (E-22)
       x-permission: AUTHENTICATED
       requestBody:
         required: true
@@ -484,7 +497,7 @@ paths:
       tags: [ 조직 ]
       summary: 그룹 수정
       operationId: updatePartGroup
-      description: 본문 `name`만 (G6)
+      description: 본문 `name`만 (G6). `kind`는 바꿀 수 없고 보내도 무시한다 (E-22)
       x-permission: MANAGER(g)
       requestBody:
         required: true
@@ -613,7 +626,7 @@ paths:
       tags: [ 조직 ]
       summary: 구성원 추가
       operationId: createMembership
-      description: "`addMember(user)` — 본문 `userId`만 (M3). 역할은 항상 `MEMBER`"
+      description: "`addMember(user)` — 본문 `userId`만 (M3). 역할은 항상 `MEMBER`. 개인 그룹에는 추가할 수 없다(`409 PERSONAL_GROUP`) (E-22)"
       x-permission: MANAGER(g)
       requestBody:
         required: true
@@ -639,6 +652,18 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`ALREADY_MEMBER` 이미 같은 악단에 활성 소속이 있음 · `PERSONAL_GROUP` 개인 그룹에는 구성원을 추가할 수 없음"
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ProblemDetail"
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [ ALREADY_MEMBER, PERSONAL_GROUP ]
   /users/{userId}/memberships:
     parameters:
       - $ref: "#/components/parameters/userId"
@@ -1250,9 +1275,9 @@ paths:
           $ref: "#/components/responses/NotFound"
     post:
       tags: [ 악보 ]
-      summary: 버전 생성·파생
+      summary: 첫 버전 생성
       operationId: createScoreVersion
-      description: "`createVersion()`·`derive()`. `baseVersionId`가 없으면 악보의 첫 버전일 때만(`409 BASE_VERSION_REQUIRED`). 있으면 같은 악보의 활성 버전이어야 한다(`409 INVALID_BASE_VERSION`) (E-18). 열린 초안이 있으면 `409 DRAFT_ALREADY_OPEN` (V2). `derive`는 기준 버전의 마디·요소와 `ScoreFile` 행을 복사한다 (E-13)"
+      description: "`createVersion()` — 원본 파일을 올릴 악보의 첫 버전만 만든다. 이후 버전은 편집 저장(`save-edits`)이 만든다 (E-23). 아직 저장하지 않은 첫 버전이 있으면 `409 DRAFT_ALREADY_OPEN` (V2), 이미 배포한 버전이 있으면 `409 VERSION_ALREADY_EXISTS`"
       x-permission: MANAGER(소유 그룹)
       requestBody:
         required: true
@@ -1279,7 +1304,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`BASE_VERSION_REQUIRED` 첫 버전이 아닌데 `baseVersionId`가 없음 · `INVALID_BASE_VERSION` `baseVersionId`가 같은 악보의 활성 버전이 아님 · `DRAFT_ALREADY_OPEN` 이 악보에 열린 초안이 있음(확장 필드 `draftCreatedBy`·`draftCreatedAt`, §1.2)"
+          description: "`DRAFT_ALREADY_OPEN` 이 악보에 아직 저장하지 않은 버전이 있음(확장 필드 `draftCreatedBy`·`draftCreatedAt`, §1.2) · `VERSION_ALREADY_EXISTS` 이미 버전이 있는 악보임. 고칠 때는 `save-edits`를 쓴다"
           content:
             application/problem+json:
               schema:
@@ -1289,7 +1314,7 @@ paths:
                     properties:
                       code:
                         type: string
-                        enum: [ BASE_VERSION_REQUIRED, INVALID_BASE_VERSION, DRAFT_ALREADY_OPEN ]
+                        enum: [ DRAFT_ALREADY_OPEN, VERSION_ALREADY_EXISTS ]
               example:
                 type: https://orci.app/problems/draft-already-open
                 title: 다른 편집자의 초안이 열려 있습니다
@@ -1320,35 +1345,39 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-    patch:
+  /score-versions/{versionId}/save-edits:
+    parameters:
+      - $ref: "#/components/parameters/versionId"
+    post:
       tags: [ 악보 ]
-      summary: 버전 수정
-      operationId: updateScoreVersion
-      description: 본문 `changeSummary`만, 초안만 (V4)
-      x-permission: AUTHOR(v)
+      summary: 편집 저장 (저장하면 바로 배포)
+      operationId: saveScoreEdits
+      description: |-
+        앱에 모아 둔 편집을 한 번에 저장하고 바로 배포한다 (§5.8, E-23). 경로의 버전은 앱이 편집 화면을 열 때 본 버전이다. 편집은 모두 반영되거나 하나도 반영되지 않는다.
+
+        - 경로 버전이 `ACTIVE`면 새 버전을 만든다. 원본 파일 행·마디·요소와 지우지 않은 공유 필기를 옮기고(E-13·E-24), 편집을 적용하고, 배포한다.
+        - 경로 버전이 `DRAFT`면(업로드하고 아직 저장하지 않은 첫 버전) 그 버전에 편집을 적용하고 배포한다.
+        - 배포하면 이전 활성 버전은 `SUPERSEDED`가 되고, `publishedBy`는 요청자이며, `ACCOMPANIMENT` 작업을 자동 요청하고(E-7), 구성원의 개인 필기를 새 버전으로 옮긴다(E-16).
+        - `ACTIVE`이고 편집이 하나도 없으면 새 버전을 만들지 않고 그 버전을 돌려준다(`changeSummary`는 무시한다).
+        - 새 버전의 `measureId`·`elementId`·`annotationId`는 이전 버전과 다르다. 앱은 응답의 `versionId`로 마디·요소·필기를 다시 불러온다.
+
+        검사 순서: `404` → `403` → `409 STALE_BASE_VERSION` → `409 VERSION_NOT_READY` → `400 INVALID_REFERENCE` → `409 NOT_SYMBOL`. 필수 값 누락 같은 형식 오류 `400`은 이보다 먼저다.
+      x-permission: MANAGER(소유 그룹)
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ScoreVersionUpdateRequest"
+              $ref: "#/components/schemas/ScoreEditSaveRequest"
       responses:
         "200":
-          description: 수정됨
+          description: 활성이 된 버전 (`ACTIVE`)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScoreVersion"
         "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`NOT_DRAFT` 초안이 아님"
+          description: 형식 오류, 또는 `INVALID_REFERENCE` — ID가 경로 버전의 것이 아님, 같은 ID가 두 번 나옴(`update`와 `delete`에 나뉜 경우 포함), 지울 필기가 `SHARED`가 아님
           content:
             application/problem+json:
               schema:
@@ -1358,23 +1387,7 @@ paths:
                     properties:
                       code:
                         type: string
-                        enum: [ NOT_DRAFT ]
-  /score-versions/{versionId}/publish:
-    parameters:
-      - $ref: "#/components/parameters/versionId"
-    post:
-      tags: [ 악보 ]
-      summary: 버전 배포
-      operationId: publishScoreVersion
-      description: "`publish(by)` — 초안만(`409 NOT_DRAFT`). `baseVersionId`가 현재 활성 버전과 다르면 `409 STALE_BASE_VERSION`. 인식 중(`readiness: RECOGNIZING`, 기준 체인의 루트 인식 포함)이면 `409 VERSION_NOT_READY`, 그 밖의 준비 상태(`READ_ONLY`·`NEEDS_REVIEW`·`READY`)는 배포할 수 있다. 배포는 이전 활성 버전의 진행 중 `RECOGNITION` 작업을 먼저 끝낸다(`version_superseded`). 이전 활성 버전 → `SUPERSEDED`, `publishedBy` = 요청자, `ACCOMPANIMENT` 작업 자동 요청 (E-7), 개인 필기 이월 (E-16)"
-      x-permission: MANAGER(소유 그룹)
-      responses:
-        "200":
-          description: 배포된 버전 (`ACTIVE`)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ScoreVersion"
+                        enum: [ INVALID_REFERENCE ]
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1382,7 +1395,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`NOT_DRAFT` 초안이 아님 · `VERSION_NOT_READY` 인식 중 · `STALE_BASE_VERSION` `baseVersionId`가 현재 활성 버전과 다름"
+          description: "`STALE_BASE_VERSION` 경로 버전의 지금 상태가 `baseVersionStatus`와 다름 — 다른 사람이 먼저 저장했거나 같은 요청을 다시 보냄. 그 악보에 활성 버전이 있으면 확장 필드 `publishedBy`(배포자. 비어 있으면 뺀다)·`publishedAt`(배포 시각)을 함께 준다 · `VERSION_NOT_READY` 인식 중(`readiness = RECOGNIZING`) · `NOT_SYMBOL` 지울 요소가 `SYMBOL`이 아님"
           content:
             application/problem+json:
               schema:
@@ -1392,15 +1405,23 @@ paths:
                     properties:
                       code:
                         type: string
-                        enum: [ NOT_DRAFT, VERSION_NOT_READY, STALE_BASE_VERSION ]
+                        enum: [ STALE_BASE_VERSION, VERSION_NOT_READY, NOT_SYMBOL ]
+              example:
+                type: https://orci.app/problems/stale-base-version
+                title: 기준 버전이 현재 활성 버전과 다릅니다
+                status: 409
+                instance: /api/v1/score-versions/0193.../save-edits
+                code: STALE_BASE_VERSION
+                publishedBy: 0193...
+                publishedAt: "2026-12-23T09:00:00Z"
   /score-versions/{versionId}/discard:
     parameters:
       - $ref: "#/components/parameters/versionId"
     post:
       tags: [ 악보 ]
-      summary: 초안 폐기
+      summary: 저장하지 않은 버전 폐기
       operationId: discardScoreVersion
-      description: "`discard(by)` — 초안만(`409 NOT_DRAFT`). 14일 보관 후 하드 삭제"
+      description: "`discard(by)` — 아직 저장하지 않은 버전(`DRAFT`)만(`409 NOT_DRAFT`). 업로드한 첫 버전을 버릴 때 쓴다. 14일 보관 후 하드 삭제"
       x-permission: AUTHOR(v) ∨ ABOVE_AUTHOR(v)
       responses:
         "200":
@@ -1696,74 +1717,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-  /measures/{measureId}/exclude:
-    parameters:
-      - $ref: "#/components/parameters/measureId"
-    post:
-      tags: [ 마디/요소/필기/반주 ]
-      summary: 마디 제외
-      operationId: excludeMeasure
-      description: "`exclude()` — 초안 버전만(`409 NOT_DRAFT`) (EDIT-004)"
-      x-permission: AUTHOR(v)
-      responses:
-        "200":
-          description: 제외된 마디
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Measure"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`NOT_DRAFT` 초안 버전이 아님"
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ProblemDetail"
-                  - type: object
-                    properties:
-                      code:
-                        type: string
-                        enum: [ NOT_DRAFT ]
-  /measures/{measureId}/include:
-    parameters:
-      - $ref: "#/components/parameters/measureId"
-    post:
-      tags: [ 마디/요소/필기/반주 ]
-      summary: 마디 포함
-      operationId: includeMeasure
-      description: "`include()` — 초안 버전만(`409 NOT_DRAFT`)"
-      x-permission: AUTHOR(v)
-      responses:
-        "200":
-          description: 포함된 마디
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Measure"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`NOT_DRAFT` 초안 버전이 아님"
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ProblemDetail"
-                  - type: object
-                    properties:
-                      code:
-                        type: string
-                        enum: [ NOT_DRAFT ]
   /score-versions/{versionId}/music-elements:
     parameters:
       - $ref: "#/components/parameters/versionId"
@@ -1792,55 +1745,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-  /measures/{measureId}/music-elements:
-    parameters:
-      - $ref: "#/components/parameters/measureId"
-    post:
-      tags: [ 마디/요소/필기/반주 ]
-      summary: 기호 추가
-      operationId: createMusicElement
-      description: "`elementType=SYMBOL`만(`400`), 초안 버전만(`409 NOT_DRAFT`), 인식이 끝난 뒤에만(`409 VERSION_NOT_READY`) (E2). `stableKey`는 서버가 `usr-{UUIDv7}`로 생성하고 `recognitionStatus`는 `USER_ADDED` (E-6)"
-      x-permission: AUTHOR(v)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MusicElementCreateRequest"
-      responses:
-        "201":
-          description: 생성됨
-          headers:
-            Location:
-              $ref: "#/components/headers/Location"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MusicElement"
-        "400":
-          description: 검증 실패, 또는 `elementType`이 `SYMBOL`이 아님
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ProblemDetail"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`NOT_DRAFT` 초안 버전이 아님 · `VERSION_NOT_READY` 인식이 끝나기 전(`readiness = RECOGNIZING`)"
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ProblemDetail"
-                  - type: object
-                    properties:
-                      code:
-                        type: string
-                        enum: [ NOT_DRAFT, VERSION_NOT_READY ]
   /music-elements/{elementId}:
     parameters:
       - $ref: "#/components/parameters/elementId"
@@ -1862,72 +1766,6 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [ 마디/요소/필기/반주 ]
-      summary: 요소 정정
-      operationId: updateMusicElement
-      description: 정정 `correct(payload)` — 본문 `valuePayload`·`beatOffset`·`duration`. 초안 버전만(`409 NOT_DRAFT`), 인식이 끝난 뒤에만(`409 VERSION_NOT_READY`) (E4)
-      x-permission: AUTHOR(v)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/MusicElementUpdateRequest"
-      responses:
-        "200":
-          description: 정정됨
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MusicElement"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`NOT_DRAFT` 초안 버전이 아님 · `VERSION_NOT_READY` 인식이 끝나기 전(`readiness = RECOGNIZING`)"
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ProblemDetail"
-                  - type: object
-                    properties:
-                      code:
-                        type: string
-                        enum: [ NOT_DRAFT, VERSION_NOT_READY ]
-    delete:
-      tags: [ 마디/요소/필기/반주 ]
-      summary: 기호 삭제
-      operationId: deleteMusicElement
-      description: "`SYMBOL` 요소만(`409 NOT_SYMBOL`), 초안 버전만(`409 NOT_DRAFT`), 인식이 끝난 뒤에만(`409 VERSION_NOT_READY`). 행 삭제 (E5)"
-      x-permission: AUTHOR(v)
-      responses:
-        "204":
-          description: 삭제됨
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          description: "`NOT_SYMBOL` `SYMBOL` 요소가 아님 · `NOT_DRAFT` 초안 버전이 아님 · `VERSION_NOT_READY` 인식이 끝나기 전(`readiness = RECOGNIZING`)"
-          content:
-            application/problem+json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ProblemDetail"
-                  - type: object
-                    properties:
-                      code:
-                        type: string
-                        enum: [ NOT_SYMBOL, NOT_DRAFT, VERSION_NOT_READY ]
   /score-versions/{versionId}/annotations:
     parameters:
       - $ref: "#/components/parameters/versionId"
@@ -1954,10 +1792,10 @@ paths:
           $ref: "#/components/responses/NotFound"
     post:
       tags: [ 마디/요소/필기/반주 ]
-      summary: 필기 작성
+      summary: 개인 필기 작성
       operationId: createAnnotation
-      description: "`annotate(…)`. `SHARED`는 초안에만, `PRIVATE`는 활성 버전에만 (`409 NOT_DRAFT`·`409 NOT_ACTIVE`)"
-      x-permission: "SHARED: AUTHOR(v) · PRIVATE: VERSION_VIEWER(v)"
+      description: "`annotate(…)` — 본인만 보는 `PRIVATE` 필기를 활성 버전에 쓴다(`409 NOT_ACTIVE`). 공유 필기는 편집 저장(`save-edits`)으로만 바뀌고, 여기서 `SHARED`는 `400`이다 (E-23)"
+      x-permission: VERSION_VIEWER(v)
       requestBody:
         required: true
         content:
@@ -1975,7 +1813,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Annotation"
         "400":
-          description: 검증 실패, 또는 `measureId`가 이 버전의 마디가 아님 (`INVALID_REFERENCE`, §1.5)
+          description: 검증 실패(`visibility`가 `PRIVATE`이 아닌 경우 포함), 또는 `measureId`가 이 버전의 마디가 아님 (`INVALID_REFERENCE`, §1.5)
           content:
             application/problem+json:
               schema:
@@ -1993,7 +1831,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`NOT_DRAFT` `SHARED`인데 초안이 아님 · `NOT_ACTIVE` `PRIVATE`인데 활성 버전이 아님"
+          description: "`NOT_ACTIVE` 활성 버전이 아님"
           content:
             application/problem+json:
               schema:
@@ -2003,7 +1841,7 @@ paths:
                     properties:
                       code:
                         type: string
-                        enum: [ NOT_DRAFT, NOT_ACTIVE ]
+                        enum: [ NOT_ACTIVE ]
   /annotations/{annotationId}:
     parameters:
       - $ref: "#/components/parameters/annotationId"
@@ -2028,10 +1866,10 @@ paths:
       description: 검토 A10
     patch:
       tags: [ 마디/요소/필기/반주 ]
-      summary: 필기 수정
+      summary: 개인 필기 수정
       operationId: updateAnnotation
-      description: 본문 `measureId`·`sourcePosition`·`contentPayload`·`detached`(`false`만 허용) (N4). `SHARED`는 초안일 때만(`409 NOT_DRAFT`), `PRIVATE`는 활성 버전일 때만(`409 NOT_ACTIVE`) (검토 A10, E-20)
-      x-permission: AUTHOR(a)
+      description: 본문 `measureId`·`sourcePosition`·`contentPayload`·`detached`(`false`만 허용) (N4). `PRIVATE`만, 활성 버전일 때만(`409 NOT_ACTIVE`) (검토 A10, E-20). `SHARED`는 볼 수 있는 사람에게 `403` — 편집 저장(`save-edits`)으로만 바뀐다 (E-23)
+      x-permission: "PRIVATE: AUTHOR(a) · SHARED: 없음"
       requestBody:
         required: true
         content:
@@ -2064,7 +1902,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`NOT_DRAFT` `SHARED` 필기인데 초안 버전이 아님 · `NOT_ACTIVE` `PRIVATE` 필기인데 활성 버전이 아님"
+          description: "`NOT_ACTIVE` 활성 버전이 아님"
           content:
             application/problem+json:
               schema:
@@ -2074,13 +1912,13 @@ paths:
                     properties:
                       code:
                         type: string
-                        enum: [ NOT_DRAFT, NOT_ACTIVE ]
+                        enum: [ NOT_ACTIVE ]
     delete:
       tags: [ 마디/요소/필기/반주 ]
-      summary: 필기 삭제
+      summary: 개인 필기 삭제
       operationId: deleteAnnotation
-      description: 행 삭제 (N5). `SHARED`는 초안일 때만(`409 NOT_DRAFT`), `PRIVATE`는 활성 버전일 때만(`409 NOT_ACTIVE`)
-      x-permission: AUTHOR(a)
+      description: 행 삭제 (N5). `PRIVATE`만, 활성 버전일 때만(`409 NOT_ACTIVE`). `SHARED`는 볼 수 있는 사람에게 `403` — 편집 저장(`save-edits`)으로만 지운다 (E-23)
+      x-permission: "PRIVATE: AUTHOR(a) · SHARED: 없음"
       responses:
         "204":
           description: 삭제됨
@@ -2091,7 +1929,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`NOT_DRAFT` `SHARED` 필기인데 초안 버전이 아님 · `NOT_ACTIVE` `PRIVATE` 필기인데 활성 버전이 아님"
+          description: "`NOT_ACTIVE` 활성 버전이 아님"
           content:
             application/problem+json:
               schema:
@@ -2101,7 +1939,7 @@ paths:
                     properties:
                       code:
                         type: string
-                        enum: [ NOT_DRAFT, NOT_ACTIVE ]
+                        enum: [ NOT_ACTIVE ]
   /score-versions/{versionId}/accompaniment-parts:
     parameters:
       - $ref: "#/components/parameters/versionId"
@@ -2154,7 +1992,7 @@ paths:
       tags: [ 연습 ]
       summary: 연습 이력
       operationId: listPracticeSessions
-      description: 연습 이력
+      description: 연습 이력. 항목마다 결과 요약 `resultSummary`와 연습 범위의 표시 번호 `rangeDisplayNumbers`가 있어, 리포트나 마디를 따로 조회하지 않아도 된다 (§5.15)
       x-permission: SELF
       parameters:
         - $ref: "#/components/parameters/page"
@@ -2791,6 +2629,10 @@ components:
       type: string
       description: PartGroup.groupStatus. `ACTIVE` 활성 · `DISCARDED` 폐기됨
       enum: [ ACTIVE, DISCARDED ]
+    GroupKind:
+      type: string
+      description: PartGroup.kind (개정 19 E-22). `PERSONAL` 개인 그룹(항상 1인) · `ENSEMBLE` 악단과 그 하위 그룹
+      enum: [ PERSONAL, ENSEMBLE ]
     MembershipRole:
       type: string
       description: Membership.role. `LEADER` · `MEMBER`
@@ -2805,7 +2647,7 @@ components:
       enum: [ UPLOADED, PROVIDED ]
     VersionStatus:
       type: string
-      description: ScoreVersion.versionStatus. `DRAFT` 초안 · `ACTIVE` 활성 · `SUPERSEDED` 대체됨 · `DISCARDED` 폐기됨
+      description: ScoreVersion.versionStatus. `DRAFT` 초안(v1.3부터 업로드하고 아직 저장하지 않은 첫 버전뿐이다, E-23) · `ACTIVE` 활성 · `SUPERSEDED` 대체됨 · `DISCARDED` 폐기됨
       enum: [ DRAFT, ACTIVE, SUPERSEDED, DISCARDED ]
     FileType:
       type: string
@@ -2959,7 +2801,7 @@ components:
           writeOnly: true
     PartGroup:
       type: object
-      required: [ groupId, rootGroupId, name, groupStatus ]
+      required: [ groupId, rootGroupId, name, kind, groupStatus ]
       properties:
         groupId:
           type: string
@@ -2976,16 +2818,25 @@ components:
           readOnly: true
         name:
           type: string
+        kind:
+          $ref: "#/components/schemas/GroupKind"
+          description: 만들 때 정하고 이후 바뀌지 않는다. 하위 그룹은 항상 `ENSEMBLE` (E-22)
         groupStatus:
           $ref: "#/components/schemas/GroupStatus"
           description: 연산 `deleteGroup()`으로만 바뀐다
     PartGroupCreateRequest:
       type: object
-      description: 최상위 그룹(악단) 생성 본문
+      description: 최상위 그룹(악단 또는 개인 그룹) 생성 본문
       required: [ name ]
       properties:
         name:
           type: string
+        kind:
+          description: 그룹 종류. 없거나 `null`이면 `ENSEMBLE`. 개인 그룹은 `PERSONAL`로 만든다 (E-22)
+          default: ENSEMBLE
+          anyOf:
+            - $ref: "#/components/schemas/GroupKind"
+            - type: "null"
     SubGroupCreateRequest:
       type: object
       description: "`createSubGroup(name, leader)` 본문"
@@ -3200,7 +3051,7 @@ components:
         baseVersionId:
           type: [ string, "null" ]
           format: uuid
-          description: 있으면 파생 버전 (`derive`). 생성 후 바뀌지 않는다
+          description: 편집 저장으로 만든 버전이면 기준이 된 이전 버전. 첫 버전은 `null`. 생성 후 바뀌지 않는다
         createdBy:
           type: [ string, "null" ]
           format: uuid
@@ -3209,10 +3060,10 @@ components:
         publishedBy:
           type: [ string, "null" ]
           format: uuid
-          description: 연산 `publish()`로만 바뀐다
+          description: 저장해 배포한 사용자. 편집 저장(`save-edits`)이 기록한다
         versionStatus:
           $ref: "#/components/schemas/VersionStatus"
-          description: 생성 시 `DRAFT`. 연산 `publish()`·`discard()`로만 바뀐다
+          description: 첫 버전은 생성 시 `DRAFT`, 편집 저장(`save-edits`)으로 `ACTIVE`가 된다. 폐기는 연산 `discard()`
         createdAt:
           type: string
           format: date-time
@@ -3231,19 +3082,131 @@ components:
           readOnly: true
     ScoreVersionCreateRequest:
       type: object
+      description: "`createVersion()` 본문 — 악보의 첫 버전만 만든다 (E-23)"
       properties:
-        baseVersionId:
+        changeSummary:
+          type: string
+    ScoreEditSaveRequest:
+      type: object
+      description: 편집 저장 본문 (§5.8, E-23). ID는 모두 경로 버전의 것이다. `baseVersionStatus`가 아닌 필드는 없거나 `null`이면 빈 것이다. 앱에서 되돌린 편집은 보내지 않는다
+      required: [ baseVersionStatus ]
+      properties:
+        baseVersionStatus:
+          type: string
+          enum: [ DRAFT, ACTIVE ]
+          description: 앱이 편집 화면을 열 때 본 경로 버전의 상태. 지금 상태와 다르면 `409 STALE_BASE_VERSION`
+        changeSummary:
+          type: [ string, "null" ]
+          description: 변경 내용 요약. 첫 버전(`DRAFT`)을 저장할 때는 보냈을 때만 바뀐다
+        measures:
+          type: [ array, "null" ]
+          description: 연습에서 빼거나 다시 넣을 마디 (EDIT-004)
+          items:
+            $ref: "#/components/schemas/MeasureEdit"
+        musicElements:
+          description: 음악 요소 편집 (EDIT-002·003, READ-008)
+          anyOf:
+            - $ref: "#/components/schemas/MusicElementEdits"
+            - type: "null"
+        annotations:
+          description: 공유 필기 편집 (EDIT-007). 개인 필기는 필기 연산으로 쓴다
+          anyOf:
+            - $ref: "#/components/schemas/AnnotationEdits"
+            - type: "null"
+    MeasureEdit:
+      type: object
+      required: [ measureId, isExcluded ]
+      properties:
+        measureId:
+          type: string
+          format: uuid
+        isExcluded:
+          type: boolean
+          description: "`true`면 기본 연습 진행에서 뺀다"
+    MusicElementEdits:
+      type: object
+      description: 추가와 삭제는 `SYMBOL`만, 정정은 모든 요소. 음표·쉼은 추가하거나 지울 수 없다 (EDIT-004)
+      properties:
+        create:
+          type: [ array, "null" ]
+          items:
+            $ref: "#/components/schemas/MusicElementAddition"
+        update:
+          type: [ array, "null" ]
+          items:
+            $ref: "#/components/schemas/MusicElementCorrection"
+        delete:
+          type: [ array, "null" ]
+          description: 지울 `SYMBOL` 요소의 `elementId`. `SYMBOL`이 아니면 `409 NOT_SYMBOL`
+          items:
+            type: string
+            format: uuid
+    MusicElementAddition:
+      type: object
+      description: 추가할 기호. 항상 `SYMBOL`·`USER_ADDED`이고 `stableKey`는 서버가 `usr-{UUIDv7}`로 만든다 (E-6)
+      required: [ measureId, beatOffset, duration, valuePayload, sourcePosition ]
+      properties:
+        measureId:
+          type: string
+          format: uuid
+        beatOffset:
+          type: number
+        duration:
+          type: number
+        valuePayload:
+          type: object
+          additionalProperties: true
+        sourcePosition:
+          type: object
+          additionalProperties: true
+          description: 원본 페이지·좌표
+    MusicElementCorrection:
+      type: object
+      description: 정정 `correct(payload)`. `elementId` 말고 하나 이상 보낸다. 정정한 요소는 `CORRECTED`가 되고, 사용자가 추가한 기호는 `USER_ADDED`로 남는다. 지금 값을 그대로 보내면 불확실한 요소를 확인한 것이 된다 (READ-008)
+      required: [ elementId ]
+      minProperties: 2
+      properties:
+        elementId:
+          type: string
+          format: uuid
+        valuePayload:
+          type: object
+          additionalProperties: true
+        beatOffset:
+          type: number
+        duration:
+          type: number
+    AnnotationEdits:
+      type: object
+      description: 공유 필기의 추가와 삭제. 고칠 때는 지우고 새로 만든다. 다른 사람이 쓴 공유 필기도 지울 수 있다 (E-24)
+      properties:
+        create:
+          type: [ array, "null" ]
+          items:
+            $ref: "#/components/schemas/SharedAnnotationAddition"
+        delete:
+          type: [ array, "null" ]
+          description: 지울 `SHARED` 필기의 `annotationId`
+          items:
+            type: string
+            format: uuid
+    SharedAnnotationAddition:
+      type: object
+      description: 추가할 공유 필기. 항상 `SHARED`이고 작성자는 요청자다
+      required: [ sourcePosition, annotationType, contentPayload ]
+      properties:
+        measureId:
           type: [ string, "null" ]
           format: uuid
-          description: 넣으면 파생 버전 `derive()` — 같은 악보의 활성 버전만(`409 INVALID_BASE_VERSION`). 기준 버전의 마디·요소와 `ScoreFile` 행을 복사한다 (E-13). 없으면 `createVersion()` — 악보의 첫 버전일 때만(`409 BASE_VERSION_REQUIRED`) (E-18)
-        changeSummary:
-          type: string
-    ScoreVersionUpdateRequest:
-      type: object
-      description: 본문 `changeSummary`만, 초안만 (V4)
-      properties:
-        changeSummary:
-          type: string
+          description: 경로 버전의 마디만. 없으면 마디에 붙지 않은 필기
+        sourcePosition:
+          type: object
+          additionalProperties: true
+        annotationType:
+          $ref: "#/components/schemas/AnnotationType"
+        contentPayload:
+          type: object
+          additionalProperties: true
     ScoreFile:
       type: object
       required: [ fileId, versionId, fileUri, fileType, fileOrder, downloadUrl, downloadUrlExpiresAt ]
@@ -3411,7 +3374,7 @@ components:
           readOnly: true
         isExcluded:
           type: boolean
-          description: 연산 `exclude()`·`include()`로만 바뀐다
+          description: 편집 저장(`save-edits`)으로만 바뀐다
     MusicElement:
       type: object
       required: [ elementId, measureId, stableKey, elementType, beatOffset, duration, valuePayload, sourcePosition, recognitionStatus ]
@@ -3446,36 +3409,6 @@ components:
           $ref: "#/components/schemas/RecognitionStatus"
           description: 정정하면 `CORRECTED`, 사용자가 추가한 기호는 `USER_ADDED`, `UNCERTAIN`은 인식 워커만. `uncertainElementCount` = `UNCERTAIN` 수
           readOnly: true
-    MusicElementCreateRequest:
-      type: object
-      required: [ elementType, beatOffset, duration, valuePayload, sourcePosition ]
-      properties:
-        elementType:
-          type: string
-          enum: [ SYMBOL ]
-          description: "`SYMBOL`만 (E2)"
-        beatOffset:
-          type: number
-        duration:
-          type: number
-        valuePayload:
-          type: object
-          additionalProperties: true
-        sourcePosition:
-          type: object
-          additionalProperties: true
-          description: 원본 페이지·좌표
-    MusicElementUpdateRequest:
-      type: object
-      description: 정정 `correct(payload)` — 본문 `valuePayload`·`beatOffset`·`duration` (E4)
-      properties:
-        valuePayload:
-          type: object
-          additionalProperties: true
-        beatOffset:
-          type: number
-        duration:
-          type: number
     Annotation:
       type: object
       required: [ annotationId, versionId, sourcePosition, annotationType, contentPayload, visibility, detached ]
@@ -3507,7 +3440,7 @@ components:
           additionalProperties: true
         visibility:
           $ref: "#/components/schemas/AnnotationVisibility"
-          description: 생성 후 바뀌지 않는다
+          description: 생성 후 바뀌지 않는다. `SHARED`는 편집 저장으로만 만들고 지운다 (E-23)
         detached:
           type: boolean
           description: '개정 18 E-16. 배포 이월 때 대응 마디가 없던 필기면 `true`. 앱은 흐리게 표시하고 "이 마디는 새 버전에서 바뀌었어요" 안내 + [유지]·[삭제]. [유지] = `PATCH { detached: false }`'
@@ -3528,8 +3461,9 @@ components:
           type: object
           additionalProperties: true
         visibility:
-          $ref: "#/components/schemas/AnnotationVisibility"
-          description: "`SHARED`는 초안에만, `PRIVATE`는 활성 버전에만"
+          type: string
+          enum: [ PRIVATE ]
+          description: "`PRIVATE`만. 공유 필기는 편집 저장(`save-edits`)으로 만든다 (E-23)"
     AnnotationUpdateRequest:
       type: object
       description: 본문 `measureId`·`sourcePosition`·`contentPayload`·`detached`(`false`만 허용) (N4)
@@ -3600,6 +3534,13 @@ components:
         rangeSnapshot:
           type: object
           additionalProperties: true
+          description: 앱이 보낸 연습 범위 그대로. `startMeasureId`·`endMeasureId`는 시작·끝 마디의 `measureId` (§5.15)
+        rangeDisplayNumbers:
+          description: 조회 모델. `rangeSnapshot`이 가리키는 시작·끝 마디의 표시 번호. 두 마디를 모두 찾지 못하면 `null` (§5.15)
+          readOnly: true
+          anyOf:
+            - $ref: "#/components/schemas/RangeDisplayNumbers"
+            - type: "null"
         bpm:
           type: number
         judgmentSnapshot:
@@ -3624,6 +3565,70 @@ components:
           type: integer
           description: "`creditSeconds(policy)` 계산값"
           readOnly: true
+        resultSummary:
+          description: 조회 모델. 리포트에서 읽은 결과 요약. 리포트가 없거나 v1.3 전에 만든 리포트면 `null` (§5.15)
+          readOnly: true
+          anyOf:
+            - $ref: "#/components/schemas/PracticeResultSummary"
+            - type: "null"
+    RangeDisplayNumbers:
+      type: object
+      description: 연습 범위의 시작·끝 마디 표시 번호. 값은 `Measure.displayNumber`와 같은 문자열이다
+      required: [ start, end ]
+      properties:
+        start:
+          type: string
+        end:
+          type: string
+    PracticeResultSummary:
+      type: object
+      description: 세션 결과 요약. 값은 같은 세션의 리포트와 같다 (§5.15)
+      required: [ judgmentCounts, problemMeasureCount, problemRangeCount ]
+      properties:
+        accuracy:
+          type: [ number, "null" ]
+          minimum: 0
+          maximum: 1
+          description: "`WITHIN / (WITHIN + OUT_OF_RANGE + MISSED)`. 반올림하지 않은 값. 판정한 항목이 없으면 `null`. 판정 보류·미지원·평가 대상 아님은 계산에 넣지 않으므로 `judgmentCounts`와 함께 보여 준다 (REPORT-003)"
+        judgmentCounts:
+          $ref: "#/components/schemas/JudgmentCounts"
+        problemMeasureCount:
+          type: integer
+          minimum: 0
+          description: "`OUT_OF_RANGE` 또는 `MISSED` 피드백이 하나라도 있는 마디의 수. 마디마다 한 번만 센다"
+        problemRangeCount:
+          type: integer
+          minimum: 0
+          description: 리포트 `problemRanges.ranges`의 개수. 연주 순서로 이어진 문제 마디는 한 구간이다
+    JudgmentCounts:
+      type: object
+      description: 판정 상태별 피드백 개수. 지표를 구분하지 않고 더한다. 여섯 값이 항상 모두 있다
+      required: [ WITHIN, OUT_OF_RANGE, MISSED, DEFERRED, UNSUPPORTED, NOT_EVALUATED ]
+      properties:
+        WITHIN:
+          type: integer
+          minimum: 0
+          description: 기준 내
+        OUT_OF_RANGE:
+          type: integer
+          minimum: 0
+          description: 기준 밖
+        MISSED:
+          type: integer
+          minimum: 0
+          description: 연주 누락
+        DEFERRED:
+          type: integer
+          minimum: 0
+          description: 판정 보류
+        UNSUPPORTED:
+          type: integer
+          minimum: 0
+          description: 미지원
+        NOT_EVALUATED:
+          type: integer
+          minimum: 0
+          description: 평가 대상 아님
     PracticeSessionCreateRequest:
       type: object
       description: "`begin(…)` 본문 (SEQ-02 2~4)"
@@ -3644,6 +3649,7 @@ components:
         rangeSnapshot:
           type: object
           additionalProperties: true
+          description: 연습 범위. 서버는 내용을 검사하지 않고 받은 그대로 저장한다. `startMeasureId`·`endMeasureId`에 시작·끝 마디의 `measureId`를 넣으면 응답의 `rangeDisplayNumbers`가 채워진다 (§5.15)
         bpm:
           type: number
         judgmentSnapshot:
@@ -3845,15 +3851,15 @@ components:
         coveragePayload:
           type: object
           additionalProperties: true
-          description: 연산 `generate()`가 만든다
+          description: "연산 `generate()`가 만든다. v1 형식 `{ schemaVersion: 1, evaluatedMeasureIds, unevaluatedMeasureIds }` (§5.18)"
         summaryPayload:
           type: object
           additionalProperties: true
-          description: 연산 `generate()`가 만든다
+          description: "연산 `generate()`가 만든다. v1 형식 `{ schemaVersion: 1, byMetricType, averageConfidence, problemMeasureCount }`. `problemMeasureCount`는 v1.3부터 만든 리포트에만 있다 (§5.18)"
         problemRanges:
           type: object
           additionalProperties: true
-          description: 연산 `generate()`가 만든다
+          description: "연산 `generate()`가 만든다. v1 형식 `{ schemaVersion: 1, ranges: [{ fromMeasureId, toMeasureId }] }` (§5.18)"
     UserSummaryPage:
       type: object
       description: UserSummary 페이지 응답 (§1.1)

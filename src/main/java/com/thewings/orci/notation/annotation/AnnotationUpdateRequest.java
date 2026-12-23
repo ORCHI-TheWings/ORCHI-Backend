@@ -7,7 +7,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Body of {@code PATCH /annotations/{annotationId}}. Only the fields present change.
+ * Body of {@code PATCH /annotations/{annotationId}}, for {@code PRIVATE} annotations. Only the
+ * fields present change.
  *
  * <p>{@code measureId} may be sent as {@code null} to unlink the measure, so an absent field must
  * be told apart from an explicit {@code null}. This class records whether JSON deserialization

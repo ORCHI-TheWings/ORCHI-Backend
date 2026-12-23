@@ -371,7 +371,8 @@ class ProcessingJobIT extends IntegrationTestBase {
     versions.publish(leader, va);
     UUID vaRecognitionJobId = jobService.submit(JobType.RECOGNITION, va, null).getId();
 
-    UUID vd = versions.deriveDraft(leader, scoreId, va);
+    UUID draftScoreId = scores.createScore(leader, part, "S-draft");
+    UUID vd = versions.createFirstDraft(leader, draftScoreId);
     UUID vdRecognitionJobId = jobService.submit(JobType.RECOGNITION, vd, null).getId();
 
     // 1. M lists jobs of active VA -> 200, includes VA's RECOGNITION job.

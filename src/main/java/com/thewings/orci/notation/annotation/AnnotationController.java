@@ -47,8 +47,8 @@ public class AnnotationController {
   }
 
   /**
-   * {@code createAnnotation} ({@code SHARED}: {@code AUTHOR(v)}, {@code PRIVATE}: {@code
-   * VERSION_VIEWER(v)}): creates an annotation on a score version.
+   * {@code createAnnotation} ({@code VERSION_VIEWER(v)}): creates a {@code PRIVATE} annotation on
+   * an active version.
    */
   @PostMapping("/score-versions/{versionId}/annotations")
   @ResponseStatus(HttpStatus.CREATED)
@@ -74,7 +74,7 @@ public class AnnotationController {
     return annotationService.getAnnotation(caller.userId(), annotationId);
   }
 
-  /** {@code updateAnnotation} ({@code AUTHOR(a)}): updates editable fields of an annotation. */
+  /** {@code updateAnnotation} ({@code AUTHOR(a)}): updates a {@code PRIVATE} annotation. */
   @PatchMapping("/annotations/{annotationId}")
   public AnnotationResponse updateAnnotation(
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
@@ -83,7 +83,7 @@ public class AnnotationController {
     return annotationService.updateAnnotation(caller.userId(), annotationId, request);
   }
 
-  /** {@code deleteAnnotation} ({@code AUTHOR(a)}): deletes an annotation row. */
+  /** {@code deleteAnnotation} ({@code AUTHOR(a)}): deletes a {@code PRIVATE} annotation. */
   @DeleteMapping("/annotations/{annotationId}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void deleteAnnotation(

@@ -191,8 +191,8 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
   }
 
   /**
-   * AT-03: deleting group G cancels active jobs on all of G's versions (VA and VD) with {@code
-   * version_discarded} while leaving active jobs in another group H untouched.
+   * AT-03: deleting group G cancels active jobs on all of G's versions (VA and draft VD) with
+   * {@code version_discarded} while leaving active jobs in another group H untouched.
    */
   @Test
   void groupDiscardFailsActiveJobs() throws Exception {
@@ -217,7 +217,8 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     final UUID vaPdfJobId =
         UUID.fromString(objectMapper.readTree(pdfJobBody).get("jobId").asString());
 
-    UUID vd = versions.deriveDraft(leader, scoreG, va);
+    UUID vd =
+        versions.createFirstDraft(leader, scores.createScore(leader, groupG, "AT-03-Score-GD"));
     UUID vdRecognitionJobId = jobService.submit(JobType.RECOGNITION, vd, leader.userId()).getId();
     assertThat(jobService.get(vdRecognitionJobId).getStatus()).isEqualTo(JobStatus.QUEUED);
 
@@ -282,11 +283,11 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
   }
 
   /**
-   * Hardening AT-08 / C-C1: publishing a derived draft while its base-chain root is still
-   * recognizing fails with 409 VERSION_NOT_READY and leaves V1 and its active jobs intact.
+   * Hardening AT-08 / C-C1: saving edits on V1 while it is still recognizing fails with 409
+   * VERSION_NOT_READY and leaves V1 and its active jobs intact.
    */
   @Test
-  void publishBlockedWhileRootRecognizingLeavesJobsIntact() throws Exception {
+  void saveBlockedWhileRecognizingLeavesJobsIntact() throws Exception {
     Account leader = auth.newAccount("f2-blocked-leader");
     UUID groupId = org.createOrchestra(leader, "F2-Blocked-G-" + Ids.next());
     UUID scoreId = scores.createScore(leader, groupId, "F2-Blocked-Score");
@@ -313,17 +314,18 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
             .getContentAsString(StandardCharsets.UTF_8);
     UUID v1PdfJobId = UUID.fromString(objectMapper.readTree(pdfJobBody).get("jobId").asString());
 
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
     mvc.perform(
-            post("/api/v1/score-versions/" + v2 + "/publish").with(bearer(leader.accessToken())))
+            post("/api/v1/score-versions/" + v1 + "/save-edits")
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(ScoreVersionTestHelper.sharedMemoEdit())))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_READY"))
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-ready"));
 
     assertThat(scoreVersions.findById(v1).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.ACTIVE);
-    assertThat(scoreVersions.findById(v2).orElseThrow().getVersionStatus())
-        .isEqualTo(VersionStatus.DRAFT);
+    assertThat(scoreVersions.findByScoreIdIn(List.of(scoreId))).hasSize(1);
 
     ProcessingJob recognitionAfter = jobService.get(v1RecognitionJobId);
     assertThat(recognitionAfter.getStatus()).isEqualTo(JobStatus.QUEUED);
@@ -340,7 +342,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
     assertThat(accompanimentAfter.getErrorCode()).isNull();
     assertThat(accompanimentAfter.getFinishedAt()).isNull();
 
-    assertThat(jobService.list(v2, PageRequest.of(0, 10)).getContent()).isEmpty();
+    assertThat(jobService.list(v1, PageRequest.of(0, 10)).getContent()).hasSize(3);
   }
 
   /**

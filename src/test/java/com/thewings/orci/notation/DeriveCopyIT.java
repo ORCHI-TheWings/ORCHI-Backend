@@ -3,14 +3,13 @@ package com.thewings.orci.notation;
 import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.thewings.orci.common.json.JsonPayloads;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobType;
+import com.thewings.orci.jobs.ProcessingJob;
 import com.thewings.orci.score.ScoreVersionTestHelper;
 import com.thewings.orci.support.AuthFixtures;
 import com.thewings.orci.support.AuthFixtures.Account;
@@ -19,7 +18,6 @@ import com.thewings.orci.support.OrgFixtures;
 import com.thewings.orci.support.RecognitionFixtures;
 import com.thewings.orci.support.RecognitionFixtures.ElementSpec;
 import com.thewings.orci.support.RecognitionFixtures.MeasureSpec;
-import com.thewings.orci.support.RecognitionFixtures.Result;
 import com.thewings.orci.support.RecognitionFixtures.Spec;
 import com.thewings.orci.support.ScoreFixtures;
 import java.nio.charset.StandardCharsets;
@@ -32,14 +30,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-44: deriving a draft from an active version copies measures, elements and ScoreFile rows with
- * fresh IDs, shares fileUri, creates no RECOGNITION job, and yields readiness READY.
+ * AT-44: saving edits on an active version copies measures, elements and ScoreFile rows to the new
+ * version with fresh IDs, shares fileUri, creates no RECOGNITION job, and yields readiness READY.
  */
 class DeriveCopyIT extends IntegrationTestBase {
 
@@ -67,9 +64,9 @@ class DeriveCopyIT extends IntegrationTestBase {
     helper = new NotationTestHelper(mvc, objectMapper);
   }
 
-  /** AT-44: derived draft copies 3 measures (1 excluded), 5 elements (1 CORRECTED) and 1 file. */
+  /** AT-44: the new version has 3 measures (1 excluded), 5 elements (1 CORRECTED) and 1 file. */
   @Test
-  void deriveCopiesMeasuresElementsAndFileRows() throws Exception {
+  void saveCopiesMeasuresElementsAndFileRows() throws Exception {
     Account conductor = auth.newAccount("conductor");
     Account leader = auth.newAccount("leader");
     UUID root = org.createOrchestra(conductor, "R");
@@ -80,56 +77,34 @@ class DeriveCopyIT extends IntegrationTestBase {
     // Prepare VA: 1 ScoreFile, 3 measures (one excluded), 5 elements (one CORRECTED).
     UUID va = versions.createFirstDraft(leader, scoreId);
     final JsonNode vaFile = helper.uploadAndRegisterPng(leader, va);
-    Result vaSeeded =
-        recognition.complete(
-            va,
-            Spec.of(
-                MeasureSpec.of(
-                    sp1,
-                    "m-0-1",
-                    "1",
-                    1,
-                    ElementSpec.note(
-                        "e-0-1-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED),
-                    ElementSpec.note(
-                        "e-0-1-2", 1.0, 1.0, Map.of("pitch", "D4"), RecognitionStatus.RECOGNIZED)),
-                MeasureSpec.of(
-                    sp1,
-                    "m-0-2",
-                    "2",
-                    2,
-                    ElementSpec.note(
-                        "e-0-2-1", 0.0, 2.0, Map.of("pitch", "E4"), RecognitionStatus.RECOGNIZED),
-                    ElementSpec.symbol(
-                        "e-0-2-2", 1.0, Map.of("kind", "fermata"), RecognitionStatus.USER_ADDED)),
-                MeasureSpec.of(
-                    sp1,
-                    "m-0-3",
-                    "3",
-                    3,
-                    ElementSpec.note(
-                        "e-0-3-1",
-                        0.0,
-                        1.0,
-                        Map.of("pitch", "F4"),
-                        RecognitionStatus.RECOGNIZED))));
-
-    // Exclude measure 2 and correct element 1 on draft VA before publishing.
-    UUID vaMeasure2Id = vaSeeded.measures().get(1).getId();
-    UUID vaElement1Id = vaSeeded.elements().get(0).getId();
-    mvc.perform(
-            post("/api/v1/measures/" + vaMeasure2Id + "/exclude")
-                .with(bearer(leader.accessToken())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.isExcluded").value(true));
-    mvc.perform(
-            patch("/api/v1/music-elements/" + vaElement1Id)
-                .with(bearer(leader.accessToken()))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"valuePayload\":{\"pitch\":\"C#4\"}}"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.recognitionStatus").value("CORRECTED"));
-
+    recognition.complete(
+        va,
+        Spec.of(
+            MeasureSpec.of(
+                sp1,
+                "m-0-1",
+                "1",
+                1,
+                ElementSpec.note(
+                    "e-0-1-1", 0.0, 1.0, Map.of("pitch", "C#4"), RecognitionStatus.CORRECTED),
+                ElementSpec.note(
+                    "e-0-1-2", 1.0, 1.0, Map.of("pitch", "D4"), RecognitionStatus.RECOGNIZED)),
+            MeasureSpec.excluded(
+                sp1,
+                "m-0-2",
+                "2",
+                2,
+                ElementSpec.note(
+                    "e-0-2-1", 0.0, 2.0, Map.of("pitch", "E4"), RecognitionStatus.RECOGNIZED),
+                ElementSpec.symbol(
+                    "e-0-2-2", 1.0, Map.of("kind", "fermata"), RecognitionStatus.USER_ADDED)),
+            MeasureSpec.of(
+                sp1,
+                "m-0-3",
+                "3",
+                3,
+                ElementSpec.note(
+                    "e-0-3-1", 0.0, 1.0, Map.of("pitch", "F4"), RecognitionStatus.RECOGNIZED))));
     versions.publish(leader, va);
 
     JsonNode vaMeasures = getJsonArray(leader, "/api/v1/score-versions/" + va + "/measures");
@@ -139,22 +114,13 @@ class DeriveCopyIT extends IntegrationTestBase {
     assertThat(vaElements).hasSize(5);
     assertThat(vaFiles).hasSize(1);
 
-    // Derive new draft from VA as manager (conductor).
-    String deriveBody =
-        mvc.perform(
-                post("/api/v1/scores/" + scoreId + "/score-versions")
-                    .with(bearer(conductor.accessToken()))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"baseVersionId\":\"" + va + "\"}"))
-            .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.versionStatus").value("DRAFT"))
-            .andExpect(jsonPath("$.baseVersionId").value(va.toString()))
-            .andExpect(jsonPath("$.readiness").value("READY"))
-            .andExpect(jsonPath("$.uncertainElementCount").value(0))
-            .andReturn()
-            .getResponse()
-            .getContentAsString(StandardCharsets.UTF_8);
-    UUID derivedId = UUID.fromString(objectMapper.readTree(deriveBody).get("versionId").asString());
+    // Another manager (conductor) saves an edit that leaves measures and elements as they are.
+    JsonNode saved = versions.saveEdits(conductor, va, ScoreVersionTestHelper.sharedMemoEdit());
+    assertThat(saved.get("versionStatus").asString()).isEqualTo("ACTIVE");
+    assertThat(saved.get("baseVersionId").asString()).isEqualTo(va.toString());
+    assertThat(saved.get("readiness").asString()).isEqualTo("READY");
+    assertThat(saved.get("uncertainElementCount").asInt()).isZero();
+    UUID derivedId = UUID.fromString(saved.get("versionId").asString());
 
     JsonNode derivedMeasures =
         getJsonArray(conductor, "/api/v1/score-versions/" + derivedId + "/measures");
@@ -236,9 +202,11 @@ class DeriveCopyIT extends IntegrationTestBase {
     assertThat(derivedFile.get("fileType").asString()).isEqualTo(vaFile.get("fileType").asString());
     assertThat(derivedFile.get("fileOrder").asInt()).isEqualTo(vaFile.get("fileOrder").asInt());
 
-    // No RECOGNITION job on derived version, and readiness is READY.
+    // No RECOGNITION job on the new version, only ACCOMPANIMENT, and readiness is READY.
     assertThat(jobService.latest(JobType.RECOGNITION, derivedId)).isEmpty();
-    assertThat(jobService.list(derivedId, PageRequest.of(0, 10)).getContent()).isEmpty();
+    assertThat(jobService.list(derivedId, PageRequest.of(0, 10)).getContent())
+        .extracting(ProcessingJob::getJobType)
+        .containsExactly(JobType.ACCOMPANIMENT);
     mvc.perform(get("/api/v1/score-versions/" + derivedId).with(bearer(conductor.accessToken())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.readiness").value("READY"))

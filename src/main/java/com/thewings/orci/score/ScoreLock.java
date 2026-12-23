@@ -9,10 +9,10 @@ import org.springframework.stereotype.Component;
  * Serializes writes on a score and its versions by locking the {@link Score} row with {@code SELECT
  * ... FOR UPDATE}.
  *
- * <p>Version creation, derivation, publishing, discarding, draft metadata edits, file registration,
- * PDF job submission, and every write gated by version status ({@code DRAFT} or {@code ACTIVE})
- * acquire this lock as the first statement in their transaction and read the state they check only
- * after holding the lock. Global lock order: user → root group → score.
+ * <p>Version creation, saving edits (derivation and publishing included), discarding, file
+ * registration, PDF job submission, and every write gated by version status ({@code DRAFT} or
+ * {@code ACTIVE}) acquire this lock as the first statement in their transaction and read the state
+ * they check only after holding the lock. Global lock order: user → root group → score.
  */
 @Component
 public class ScoreLock {

@@ -41,12 +41,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-34 and hardening AT-08/AT-09: publishing activates a draft, rejects drafts still recognizing,
- * supersedes the prior active version, carries over private annotations and queues accompaniment.
+ * AT-34 and hardening AT-08/AT-09: saving edits activates the new version, is rejected while
+ * recognizing, supersedes the prior active version, carries over private annotations and queues
+ * accompaniment.
  */
 class PublishIT extends IntegrationTestBase {
 
@@ -75,11 +77,11 @@ class PublishIT extends IntegrationTestBase {
   }
 
   /**
-   * AT-34: publish activates V2, supersedes V1, queues one ACCOMPANIMENT job, and rejects
-   * re-publish.
+   * AT-34: saving on V1 activates V2, supersedes V1, queues one ACCOMPANIMENT job, and rejects a
+   * second save on V1.
    */
   @Test
-  void publishActivatesAndQueuesAccompaniment() throws Exception {
+  void saveActivatesAndQueuesAccompaniment() throws Exception {
     Account conductor = auth.newAccount("conductor");
     Account leader = auth.newAccount("leader");
     UUID root = org.createOrchestra(conductor, "R");
@@ -87,20 +89,18 @@ class PublishIT extends IntegrationTestBase {
     UUID scoreId = scores.createScore(leader, part, "1악장");
 
     UUID v1 = versions.createAndPublishFirst(leader, scoreId);
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
 
-    // 1. Publish V2 -> 200 ACTIVE, publishedBy = L; V1 -> SUPERSEDED; one QUEUED ACCOMPANIMENT job.
-    mvc.perform(
-            post("/api/v1/score-versions/" + v2 + "/publish").with(bearer(leader.accessToken())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.versionId").value(v2.toString()))
-        .andExpect(jsonPath("$.scoreId").value(scoreId.toString()))
-        .andExpect(jsonPath("$.baseVersionId").value(v1.toString()))
-        .andExpect(jsonPath("$.createdBy").value(leader.userId().toString()))
-        .andExpect(jsonPath("$.publishedBy").value(leader.userId().toString()))
-        .andExpect(jsonPath("$.versionStatus").value("ACTIVE"))
-        .andExpect(jsonPath("$.readiness").value("READ_ONLY"))
-        .andExpect(jsonPath("$.uncertainElementCount").value(0));
+    // 1. Save on V1 -> V2 ACTIVE, publishedBy = L; V1 -> SUPERSEDED; one QUEUED ACCOMPANIMENT job.
+    JsonNode saved = versions.saveEdits(leader, v1, ScoreVersionTestHelper.sharedMemoEdit());
+    final UUID v2 = UUID.fromString(saved.get("versionId").asString());
+    assertThat(v2).isNotEqualTo(v1);
+    assertThat(saved.get("scoreId").asString()).isEqualTo(scoreId.toString());
+    assertThat(saved.get("baseVersionId").asString()).isEqualTo(v1.toString());
+    assertThat(saved.get("createdBy").asString()).isEqualTo(leader.userId().toString());
+    assertThat(saved.get("publishedBy").asString()).isEqualTo(leader.userId().toString());
+    assertThat(saved.get("versionStatus").asString()).isEqualTo("ACTIVE");
+    assertThat(saved.get("readiness").asString()).isEqualTo("READ_ONLY");
+    assertThat(saved.get("uncertainElementCount").asInt()).isZero();
 
     ScoreVersion v1After = scoreVersions.findById(v1).orElseThrow();
     assertThat(v1After.getVersionStatus()).isEqualTo(VersionStatus.SUPERSEDED);
@@ -125,12 +125,12 @@ class PublishIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.versionStatus").value("ACTIVE"))
         .andExpect(jsonPath("$.publishedBy").value(leader.userId().toString()));
 
-    // 3. Re-publishing V2 fails with 409 NOT_DRAFT; state and job count remain unchanged.
-    mvc.perform(
-            post("/api/v1/score-versions/" + v2 + "/publish").with(bearer(leader.accessToken())))
+    // 3. Saving on V1 again fails with 409 STALE_BASE_VERSION; state and job count remain
+    // unchanged.
+    performSave(leader, v1)
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("NOT_DRAFT"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-draft"));
+        .andExpect(jsonPath("$.code").value("STALE_BASE_VERSION"))
+        .andExpect(jsonPath("$.type").value("https://orci.app/problems/stale-base-version"));
 
     assertThat(scoreVersions.findById(v2).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.ACTIVE);
@@ -140,52 +140,54 @@ class PublishIT extends IntegrationTestBase {
   }
 
   /**
-   * Hardening AT-08: publishing a draft whose readiness is RECOGNIZING fails with 409
+   * Hardening AT-08: saving on a version whose readiness is RECOGNIZING fails with 409
    * VERSION_NOT_READY and leaves versions, annotations and jobs unchanged.
    */
   @Test
-  void publishRejectedWhileRecognizing() throws Exception {
-    RecognizingDraftFixture fixture = setUpRecognizingDraft();
+  void saveRejectedWhileRecognizing() throws Exception {
+    RecognizingFixture fixture = setUpRecognizingVersion();
+    final int v2JobsBefore =
+        jobService.list(fixture.v2(), PageRequest.of(0, 10)).getContent().size();
 
     // 1. V2 readiness is RECOGNIZING via its base-chain root V1's queued recognition job.
     mvc.perform(
             get("/api/v1/score-versions/" + fixture.v2())
                 .with(bearer(fixture.leader().accessToken())))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.versionStatus").value("DRAFT"))
+        .andExpect(jsonPath("$.versionStatus").value("ACTIVE"))
         .andExpect(jsonPath("$.readiness").value("RECOGNIZING"));
 
-    // 2. Leader tries to publish V2 -> 409 VERSION_NOT_READY.
-    mvc.perform(
-            post("/api/v1/score-versions/" + fixture.v2() + "/publish")
-                .with(bearer(fixture.leader().accessToken())))
+    // 2. Leader tries to save on V2 -> 409 VERSION_NOT_READY.
+    performSave(fixture.leader(), fixture.v2())
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_READY"))
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-ready"));
 
     // Versions, annotations and jobs remain unchanged.
+    assertThat(scoreVersions.findByScoreIdIn(List.of(fixture.scoreId()))).hasSize(2);
     assertThat(scoreVersions.findById(fixture.v2()).orElseThrow().getVersionStatus())
-        .isEqualTo(VersionStatus.DRAFT);
-    assertThat(scoreVersions.findById(fixture.v1()).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.ACTIVE);
+    assertThat(scoreVersions.findById(fixture.v1()).orElseThrow().getVersionStatus())
+        .isEqualTo(VersionStatus.SUPERSEDED);
 
-    Annotation annotationAfter = annotations.findById(fixture.annotationId()).orElseThrow();
-    assertThat(annotationAfter.getVersionId()).isEqualTo(fixture.v1());
-    assertThat(annotationAfter.getMeasureId()).isEqualTo(fixture.v1FirstMeasureId());
-    assertThat(annotationAfter.isDetached()).isFalse();
-    assertThat(annotations.findByVersionIdOrderByIdAsc(fixture.v2())).isEmpty();
+    List<Annotation> annotationsAfter = annotations.findByVersionIdOrderByIdAsc(fixture.v2());
+    assertThat(annotationsAfter).hasSize(1);
+    assertThat(annotationsAfter.get(0).getId()).isEqualTo(fixture.annotationId());
+    assertThat(annotationsAfter.get(0).getMeasureId()).isEqualTo(fixture.v2FirstMeasureId());
+    assertThat(annotationsAfter.get(0).isDetached()).isFalse();
 
-    assertThat(jobService.list(fixture.v2(), PageRequest.of(0, 10)).getContent()).isEmpty();
+    assertThat(jobService.list(fixture.v2(), PageRequest.of(0, 10)).getContent())
+        .hasSize(v2JobsBefore);
     assertThat(jobService.get(fixture.recognitionJobId()).getStatus()).isEqualTo(JobStatus.QUEUED);
   }
 
   /**
    * Hardening AT-09: once the blocking recognition job ends, readiness leaves RECOGNIZING (READY),
-   * publishing succeeds, and private annotations carry over to the matching stableKey measure.
+   * saving succeeds, and private annotations carry over to the matching stableKey measure.
    */
   @Test
-  void publishAllowedAfterRecognitionCarriesAnnotations() throws Exception {
-    RecognizingDraftFixture fixture = setUpRecognizingDraft();
+  void saveAllowedAfterRecognitionCarriesAnnotations() throws Exception {
+    RecognizingFixture fixture = setUpRecognizingVersion();
 
     jobService.fail(fixture.recognitionJobId(), "result_invalid");
 
@@ -194,58 +196,77 @@ class PublishIT extends IntegrationTestBase {
             get("/api/v1/score-versions/" + fixture.v2())
                 .with(bearer(fixture.leader().accessToken())))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.versionStatus").value("DRAFT"))
-        .andExpect(jsonPath("$.readiness").value("READY"));
-
-    // 2. Leader publishes V2 -> 200 ACTIVE, V1 SUPERSEDED.
-    mvc.perform(
-            post("/api/v1/score-versions/" + fixture.v2() + "/publish")
-                .with(bearer(fixture.leader().accessToken())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.versionId").value(fixture.v2().toString()))
         .andExpect(jsonPath("$.versionStatus").value("ACTIVE"))
         .andExpect(jsonPath("$.readiness").value("READY"));
 
-    assertThat(scoreVersions.findById(fixture.v2()).orElseThrow().getVersionStatus())
+    // 2. Leader saves on V2 -> V3 ACTIVE, V2 SUPERSEDED.
+    JsonNode saved =
+        versions.saveEdits(
+            fixture.leader(), fixture.v2(), excludeMeasure(fixture.v2FirstMeasureId()));
+    final UUID v3 = UUID.fromString(saved.get("versionId").asString());
+    assertThat(saved.get("versionStatus").asString()).isEqualTo("ACTIVE");
+    assertThat(saved.get("readiness").asString()).isEqualTo("READY");
+
+    assertThat(scoreVersions.findById(v3).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.ACTIVE);
-    assertThat(scoreVersions.findById(fixture.v1()).orElseThrow().getVersionStatus())
+    assertThat(scoreVersions.findById(fixture.v2()).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.SUPERSEDED);
 
-    // Private annotation carried over to V2's measure with the same stableKey ("m1"),
+    // Private annotation carried over to V3's measure with the same stableKey ("m1"),
     // detached=false.
-    UUID v2FirstMeasureId =
-        measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(fixture.v2()).stream()
-            .filter(measure -> "m1".equals(measure.getStableKey()))
-            .findFirst()
-            .orElseThrow()
-            .getId();
-    assertThat(v2FirstMeasureId).isNotEqualTo(fixture.v1FirstMeasureId());
+    UUID v3FirstMeasureId = firstMeasureId(v3);
+    assertThat(v3FirstMeasureId).isNotEqualTo(fixture.v2FirstMeasureId());
 
-    List<Annotation> v2Annotations = annotations.findByVersionIdOrderByIdAsc(fixture.v2());
-    assertThat(v2Annotations).hasSize(1);
-    Annotation carried = v2Annotations.get(0);
+    List<Annotation> v3Annotations = annotations.findByVersionIdOrderByIdAsc(v3);
+    assertThat(v3Annotations).hasSize(1);
+    Annotation carried = v3Annotations.get(0);
     assertThat(carried.getId()).isNotEqualTo(fixture.annotationId());
-    assertThat(carried.getVersionId()).isEqualTo(fixture.v2());
+    assertThat(carried.getVersionId()).isEqualTo(v3);
     assertThat(carried.getAuthorId()).isEqualTo(fixture.leader().userId());
-    assertThat(carried.getMeasureId()).isEqualTo(v2FirstMeasureId);
+    assertThat(carried.getMeasureId()).isEqualTo(v3FirstMeasureId);
     assertThat(carried.isDetached()).isFalse();
 
     mvc.perform(
-            get("/api/v1/score-versions/" + fixture.v2() + "/annotations")
+            get("/api/v1/score-versions/" + v3 + "/annotations")
                 .with(bearer(fixture.leader().accessToken())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(1))
-        .andExpect(jsonPath("$[0].versionId").value(fixture.v2().toString()))
-        .andExpect(jsonPath("$[0].measureId").value(v2FirstMeasureId.toString()))
+        .andExpect(jsonPath("$[0].versionId").value(v3.toString()))
+        .andExpect(jsonPath("$[0].measureId").value(v3FirstMeasureId.toString()))
         .andExpect(jsonPath("$[0].detached").value(false));
 
-    List<ProcessingJob> v2Jobs = jobService.list(fixture.v2(), PageRequest.of(0, 10)).getContent();
-    assertThat(v2Jobs).hasSize(1);
-    assertThat(v2Jobs.get(0).getJobType()).isEqualTo(JobType.ACCOMPANIMENT);
-    assertThat(v2Jobs.get(0).getStatus()).isEqualTo(JobStatus.QUEUED);
+    List<ProcessingJob> v3Jobs = jobService.list(v3, PageRequest.of(0, 10)).getContent();
+    assertThat(v3Jobs).hasSize(1);
+    assertThat(v3Jobs.get(0).getJobType()).isEqualTo(JobType.ACCOMPANIMENT);
+    assertThat(v3Jobs.get(0).getStatus()).isEqualTo(JobStatus.QUEUED);
   }
 
-  private RecognizingDraftFixture setUpRecognizingDraft() throws Exception {
+  private ResultActions performSave(Account caller, UUID versionId) throws Exception {
+    return mvc.perform(
+        post("/api/v1/score-versions/" + versionId + "/save-edits")
+            .with(bearer(caller.accessToken()))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(objectMapper.writeValueAsString(ScoreVersionTestHelper.sharedMemoEdit())));
+  }
+
+  private static Map<String, Object> excludeMeasure(UUID measureId) {
+    return Map.of(
+        "baseVersionStatus",
+        "ACTIVE",
+        "measures",
+        List.of(Map.of("measureId", measureId, "isExcluded", true)));
+  }
+
+  private UUID firstMeasureId(UUID versionId) {
+    return measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(versionId).stream()
+        .filter(measure -> "m1".equals(measure.getStableKey()))
+        .findFirst()
+        .orElseThrow()
+        .getId();
+  }
+
+  /** Active V2 saved from V1, recognizing because V1, its base-chain root, has a queued job. */
+  private RecognizingFixture setUpRecognizingVersion() throws Exception {
     Account conductor = auth.newAccount("conductor");
     Account leader = auth.newAccount("leader");
     UUID root = org.createOrchestra(conductor, "R");
@@ -272,15 +293,21 @@ class PublishIT extends IntegrationTestBase {
                     2,
                     ElementSpec.note(
                         "e2", 0.0, 1.0, Map.of("pitch", "D4"), RecognitionStatus.RECOGNIZED))));
-    UUID v1FirstMeasureId = v1Recognized.measures().get(0).getId();
     versions.publish(leader, v1);
 
-    UUID annotationId = createPrivateAnnotation(leader, v1, v1FirstMeasureId, "리더 개인 필기");
+    UUID v1SecondMeasureId = v1Recognized.measures().get(1).getId();
+    UUID v2 =
+        UUID.fromString(
+            versions
+                .saveEdits(leader, v1, excludeMeasure(v1SecondMeasureId))
+                .get("versionId")
+                .asString());
+    UUID v2FirstMeasureId = firstMeasureId(v2);
+    UUID annotationId = createPrivateAnnotation(leader, v2, v2FirstMeasureId, "리더 개인 필기");
     UUID recognitionJobId = jobService.submit(JobType.RECOGNITION, v1, leader.userId()).getId();
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
 
-    return new RecognizingDraftFixture(
-        leader, v1, v2, v1FirstMeasureId, annotationId, recognitionJobId);
+    return new RecognizingFixture(
+        leader, scoreId, v1, v2, v2FirstMeasureId, annotationId, recognitionJobId);
   }
 
   private UUID createPrivateAnnotation(Account caller, UUID versionId, UUID measureId, String text)
@@ -306,11 +333,12 @@ class PublishIT extends IntegrationTestBase {
     return UUID.fromString(json.get("annotationId").asString());
   }
 
-  private record RecognizingDraftFixture(
+  private record RecognizingFixture(
       Account leader,
+      UUID scoreId,
       UUID v1,
       UUID v2,
-      UUID v1FirstMeasureId,
+      UUID v2FirstMeasureId,
       UUID annotationId,
       UUID recognitionJobId) {}
 }

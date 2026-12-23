@@ -92,7 +92,7 @@ class SessionCreateIT extends IntegrationTestBase {
     versions.publish(leader, vr);
     jobService.submit(JobType.RECOGNITION, vr, null);
 
-    // ScoreA: READY ACTIVE version VA (part SPA) and open DRAFT version VD.
+    // ScoreA: READY ACTIVE version VA (part SPA).
     UUID scoreA = scores.createScore(leader, partGroup, "ScoreA");
     UUID spa = scores.createScorePart(leader, scoreA, "1st");
     UUID va = versions.createFirstDraft(leader, scoreA);
@@ -107,7 +107,11 @@ class SessionCreateIT extends IntegrationTestBase {
                 ElementSpec.note(
                     "e-1", 0.0, 1.0, Map.of("pitch", "C4"), RecognitionStatus.RECOGNIZED))));
     versions.publish(leader, va);
-    UUID vd = versions.deriveDraft(leader, scoreA, va);
+
+    // ScoreD: open first DRAFT version VD (part SPD).
+    UUID scoreD = scores.createScore(leader, partGroup, "ScoreD");
+    final UUID spd = scores.createScorePart(leader, scoreD, "1st");
+    final UUID vd = versions.createFirstDraft(leader, scoreD);
 
     // Another score's part SPX.
     UUID scoreX = scores.createScore(leader, partGroup, "ScoreX");
@@ -134,7 +138,7 @@ class SessionCreateIT extends IntegrationTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     objectMapper.writeValueAsString(
-                        PracticeFixtures.sessionBody(Ids.next(), vd, spa, 96.0, validStart))))
+                        PracticeFixtures.sessionBody(Ids.next(), vd, spd, 96.0, validStart))))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_ACTIVE"))
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-active"));

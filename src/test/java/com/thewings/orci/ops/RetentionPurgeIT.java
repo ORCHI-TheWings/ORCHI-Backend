@@ -20,6 +20,9 @@ import com.thewings.orci.jobs.JobEventType;
 import com.thewings.orci.jobs.JobService;
 import com.thewings.orci.jobs.JobType;
 import com.thewings.orci.jobs.ProcessingJob;
+import com.thewings.orci.notation.Annotation;
+import com.thewings.orci.notation.AnnotationType;
+import com.thewings.orci.notation.AnnotationVisibility;
 import com.thewings.orci.notation.AvailabilityStatus;
 import com.thewings.orci.notation.Measure;
 import com.thewings.orci.notation.MeasureRepository;
@@ -27,10 +30,12 @@ import com.thewings.orci.notation.MusicElement;
 import com.thewings.orci.notation.MusicElementRepository;
 import com.thewings.orci.notation.RecognitionStatus;
 import com.thewings.orci.notation.accompaniment.AccompanimentPartRepository;
+import com.thewings.orci.notation.annotation.AnnotationRepository;
 import com.thewings.orci.score.ScoreFile;
 import com.thewings.orci.score.ScoreFileRepository;
 import com.thewings.orci.score.ScoreVersionTestHelper;
 import com.thewings.orci.score.retention.ScorePurgeStep;
+import com.thewings.orci.score.version.ScoreVersionService;
 import com.thewings.orci.support.AccompanimentFixtures;
 import com.thewings.orci.support.AuthFixtures;
 import com.thewings.orci.support.AuthFixtures.Account;
@@ -61,7 +66,6 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -99,6 +103,8 @@ class RetentionPurgeIT extends IntegrationTestBase {
   @Autowired MeasureRepository measures;
   @Autowired MusicElementRepository elements;
   @Autowired AccompanimentPartRepository accompanimentParts;
+  @Autowired AnnotationRepository annotations;
+  @Autowired ScoreVersionService versionService;
   @Autowired ScoreFileRepository scoreFiles;
   @Autowired JobService jobService;
   @Autowired JsonPayloads jsonPayloads;
@@ -319,9 +325,8 @@ class RetentionPurgeIT extends IntegrationTestBase {
     practice.createCompletedSession(
         member, vs, part1, NOW.minus(Duration.ofHours(2)), NOW.minus(Duration.ofHours(1)));
 
-    // Derive and publish VS2 so VS becomes SUPERSEDED.
-    UUID vs2 = versions.deriveDraft(leader, score1, vs);
-    versions.publish(leader, vs2);
+    // Save VS2 so VS becomes SUPERSEDED.
+    versions.saveNextVersion(leader, vs);
 
     Instant fifteenDaysAgo = NOW.minus(Duration.ofDays(15));
     setVersionStatusChangedAt(vs, fifteenDaysAgo);
@@ -348,8 +353,7 @@ class RetentionPurgeIT extends IntegrationTestBase {
                         "vu-e1", 0.0, 1.0, Map.of("pitch", "C3"), RecognitionStatus.RECOGNIZED))));
     createSharedAnnotation(leader, vu, vuLoaded.measures().get(0).getId());
     versions.publish(leader, vu);
-    UUID vu2 = versions.deriveDraft(leader, score2, vu);
-    versions.publish(leader, vu2);
+    final UUID vu2 = versions.saveNextVersion(leader, vu);
     setVersionStatusChangedAt(vu, fifteenDaysAgo);
 
     long vsMeasuresBefore = count("measure", "version_id = :id", vs);
@@ -437,7 +441,7 @@ class RetentionPurgeIT extends IntegrationTestBase {
     versions.publish(leader, vk);
 
     // Derive VP from VK (shares the same file_uri F), then discard VP and backdate to T-15d.
-    UUID vp = versions.deriveDraft(leader, scoreId, vk);
+    UUID vp = versionService.deriveScoreVersion(leader.userId(), vk, null);
     versions.discard(leader, vp);
     setVersionStatusChangedAt(vp, NOW.minus(Duration.ofDays(15)));
 
@@ -1057,20 +1061,17 @@ class RetentionPurgeIT extends IntegrationTestBase {
     return files.get(0).getFileUri();
   }
 
-  private void createSharedAnnotation(Account author, UUID versionId, UUID measureId)
-      throws Exception {
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("measureId", measureId.toString());
-    body.put("sourcePosition", Map.of("page", 0, "x", 10, "y", 20));
-    body.put("annotationType", "MEMO");
-    body.put("contentPayload", Map.of("text", "keep tempo"));
-    body.put("visibility", "SHARED");
-    mvc.perform(
-            post("/api/v1/score-versions/" + versionId + "/annotations")
-                .with(bearer(author.accessToken()))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(body)))
-        .andExpect(status().isCreated());
+  /** Inserts a shared annotation directly, because no operation adds one to an unsaved draft. */
+  private void createSharedAnnotation(Account author, UUID versionId, UUID measureId) {
+    annotations.saveAndFlush(
+        new Annotation(
+            versionId,
+            author.userId(),
+            measureId,
+            jsonPayloads.write(Map.of("page", 0, "x", 10, "y", 20)),
+            AnnotationType.MEMO,
+            jsonPayloads.write(Map.of("text", "keep tempo")),
+            AnnotationVisibility.SHARED));
   }
 
   private UUID requestPdfExport(Account caller, UUID versionId) throws Exception {

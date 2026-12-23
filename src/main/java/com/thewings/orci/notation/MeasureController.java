@@ -9,13 +9,12 @@ import java.util.UUID;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Measure operations, {@code /api/v1/score-versions/{versionId}/measures} and {@code
+ * Measure reads, {@code /api/v1/score-versions/{versionId}/measures} and {@code
  * /api/v1/measures/{measureId}} (specification §5.11).
  */
 @Tag(name = "마디/요소/필기/반주")
@@ -44,21 +43,5 @@ public class MeasureController {
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
       @PathVariable UUID measureId) {
     return measureService.getMeasure(caller.userId(), measureId);
-  }
-
-  /** {@code excludeMeasure} ({@code AUTHOR(v)}): excludes a measure from default playback. */
-  @PostMapping("/measures/{measureId}/exclude")
-  public MeasureResponse excludeMeasure(
-      @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
-      @PathVariable UUID measureId) {
-    return measureService.excludeMeasure(caller.userId(), measureId);
-  }
-
-  /** {@code includeMeasure} ({@code AUTHOR(v)}): restores a measure to default playback. */
-  @PostMapping("/measures/{measureId}/include")
-  public MeasureResponse includeMeasure(
-      @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
-      @PathVariable UUID measureId) {
-    return measureService.includeMeasure(caller.userId(), measureId);
   }
 }

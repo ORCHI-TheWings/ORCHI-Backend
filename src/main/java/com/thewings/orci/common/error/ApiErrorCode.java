@@ -53,10 +53,8 @@ public enum ApiErrorCode implements ProblemCode {
   GROUP_HAS_OTHER_MEMBERS(HttpStatus.CONFLICT, "다른 구성원이 있습니다"),
   /** Another user's open draft remains in the group. */
   FOREIGN_DRAFT_OPEN(HttpStatus.CONFLICT, "다른 사용자의 열린 초안이 있습니다"),
-  /** A version that is not the first one of its score needs a base version. */
-  BASE_VERSION_REQUIRED(HttpStatus.CONFLICT, "기준 버전이 필요합니다"),
-  /** The base version is not the active version of the same score. */
-  INVALID_BASE_VERSION(HttpStatus.CONFLICT, "기준 버전이 같은 악보의 활성 버전이 아닙니다"),
+  /** The score already has a version, so a first version cannot be created. */
+  VERSION_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 버전이 있는 악보입니다"),
   /**
    * The score already has an open draft; extensions {@code draftCreatedBy}, {@code draftCreatedAt}.
    */

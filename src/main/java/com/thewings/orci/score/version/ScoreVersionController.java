@@ -12,7 +12,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -52,7 +51,7 @@ public class ScoreVersionController {
     return versionService.listScoreVersions(caller.userId(), scoreId, paging);
   }
 
-  /** {@code createScoreVersion} ({@code MANAGER(소유 그룹)}): creates a first or derived draft. */
+  /** {@code createScoreVersion} ({@code MANAGER(소유 그룹)}): creates the first version. */
   @PostMapping("/scores/{scoreId}/score-versions")
   @ResponseStatus(HttpStatus.CREATED)
   public ResponseEntity<ScoreVersionResponse> createScoreVersion(
@@ -72,23 +71,6 @@ public class ScoreVersionController {
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
       @PathVariable UUID versionId) {
     return versionService.getScoreVersion(caller.userId(), versionId);
-  }
-
-  /** {@code updateScoreVersion} ({@code AUTHOR(v)}): edits {@code changeSummary} of a draft. */
-  @PatchMapping("/score-versions/{versionId}")
-  public ScoreVersionResponse updateScoreVersion(
-      @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
-      @PathVariable UUID versionId,
-      @Valid @RequestBody ScoreVersionUpdateRequest request) {
-    return versionService.updateScoreVersion(caller.userId(), versionId, request);
-  }
-
-  /** {@code publishScoreVersion} ({@code MANAGER(소유 그룹)}): activates a draft. */
-  @PostMapping("/score-versions/{versionId}/publish")
-  public ScoreVersionResponse publishScoreVersion(
-      @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
-      @PathVariable UUID versionId) {
-    return versionService.publishScoreVersion(caller.userId(), versionId);
   }
 
   /** {@code discardScoreVersion} ({@code AUTHOR(v) ∨ ABOVE_AUTHOR(v)}): discards a draft. */
