@@ -41,7 +41,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * AT-61 and D20: practice-time stats attribute sessions to the start date in the user's timezone,
- * enforce 365-day / sign-up-date / today bounds, and expose SQL-summed lifetime stats.
+ * enforce 365-day / today bounds, accept ranges that start before the sign-up, and expose
+ * SQL-summed lifetime stats.
  */
 class PracticeStatsIT extends IntegrationTestBase {
 
@@ -81,8 +82,8 @@ class PracticeStatsIT extends IntegrationTestBase {
     Account leader = auth.newAccount("leader");
     Account member = auth.newAccount("member"); // default timezone = Asia/Seoul
     final Account other = auth.newAccount("other");
-    // Member signed up before 2026-11-04 so querying 2026-11-04..2026-11-05 is valid.
-    setSignUpAt(member.userId(), Instant.parse("2026-11-01T00:00:00Z"));
+    // Signed up on Wednesday 2026-11-04 09:00 Asia/Seoul.
+    setSignUpAt(member.userId(), Instant.parse("2026-11-04T00:00:00Z"));
 
     UUID root = org.createOrchestra(conductor, "Orchestra");
     UUID partGroup = org.createSubGroup(conductor, root, "Strings", leader.userId());
@@ -105,7 +106,7 @@ class PracticeStatsIT extends IntegrationTestBase {
 
     // X: 2026-11-04T14:50:00Z .. 15:20:00Z = 2026-11-04 23:50 .. 2026-11-05 00:20 Asia/Seoul
     // (1800s attributed to 2026-11-04).
-    UUID sessionX =
+    final UUID sessionX =
         practice.createCompletedSession(
             member,
             va,
@@ -156,6 +157,19 @@ class PracticeStatsIT extends IntegrationTestBase {
                   && !lower.contains("accompaniment_snapshot");
             });
 
+    // The whole week from Monday 2026-11-02, before the sign-up -> the same total, no entries for
+    // days without sessions.
+    mvc.perform(
+            get("/api/v1/users/" + member.userId() + "/practice-stats")
+                .param("from", "2026-11-02")
+                .param("to", "2026-11-05")
+                .with(bearer(member.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalSeconds").value(2400))
+        .andExpect(jsonPath("$.daily.length()").value(2))
+        .andExpect(jsonPath("$.daily[0].date").value("2026-11-04"))
+        .andExpect(jsonPath("$.daily[1].date").value("2026-11-05"));
+
     // Delete X -> 2400 becomes 600, 2026-11-04 entry disappears.
     mvc.perform(delete("/api/v1/practice-sessions/" + sessionX).with(bearer(member.accessToken())))
         .andExpect(status().isNoContent());
@@ -197,12 +211,10 @@ class PracticeStatsIT extends IntegrationTestBase {
   }
 
   @Test
-  void validatesStatsRangeAgainst365DaysSignUpDateTodayAndOrder() throws Exception {
+  void validatesStatsRangeAgainst365DaysTodayAndOrder() throws Exception {
+    // Signed up today (NOW = 2026-11-05T09:00:00Z), 2026-11-05 in Asia/Seoul.
     Account member = auth.newAccount("member-d20");
     final Account other = auth.newAccount("other-d20");
-    // Sign-up date in Asia/Seoul: 2024-01-01; today (NOW = 2026-11-05T09:00:00Z) in Asia/Seoul:
-    // 2026-11-05.
-    setSignUpAt(member.userId(), Instant.parse("2023-12-31T15:00:00Z"));
 
     // Valid 365-day inclusive range (2025-11-06 .. 2026-11-05 = 365 days inclusive) -> 200.
     mvc.perform(
@@ -227,16 +239,18 @@ class PracticeStatsIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.errors[0].field").value("to"))
         .andExpect(jsonPath("$.errors[0].message").isNotEmpty());
 
-    // from before sign-up date (2023-12-31 < 2024-01-01) -> 400 with errors[{field:from}].
-    mvc.perform(
-            get("/api/v1/users/" + member.userId() + "/practice-stats")
-                .param("from", "2023-12-31")
-                .param("to", "2024-01-05")
-                .with(bearer(member.accessToken())))
-        .andExpect(status().isBadRequest())
-        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-        .andExpect(jsonPath("$.errors[0].field").value("from"))
-        .andExpect(jsonPath("$.errors[0].message").isNotEmpty());
+    // Ranges that end before the sign-up are empty, down to the earliest four-digit year -> 200.
+    for (List<String> range :
+        List.of(List.of("2023-12-31", "2024-01-05"), List.of("0000-01-01", "0000-01-02"))) {
+      mvc.perform(
+              get("/api/v1/users/" + member.userId() + "/practice-stats")
+                  .param("from", range.get(0))
+                  .param("to", range.get(1))
+                  .with(bearer(member.accessToken())))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.totalSeconds").value(0))
+          .andExpect(jsonPath("$.daily.length()").value(0));
+    }
 
     // to after today in User.timezone (2026-11-06 > 2026-11-05) -> 400 with errors[{field:to}].
     mvc.perform(
