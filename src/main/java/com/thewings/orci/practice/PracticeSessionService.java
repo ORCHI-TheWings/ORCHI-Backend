@@ -95,6 +95,7 @@ public class PracticeSessionService {
   private final PracticeClockPolicy clockPolicy;
   private final RequestFingerprints fingerprints;
   private final PracticeReportGenerator reportGenerator;
+  private final PracticeSessionAssembler sessionAssembler;
   private final JsonPayloads jsonPayloads;
   private final TransactionTemplate writeTx;
   private final TransactionTemplate readTx;
@@ -113,6 +114,7 @@ public class PracticeSessionService {
       PracticeClockPolicy clockPolicy,
       RequestFingerprints fingerprints,
       PracticeReportGenerator reportGenerator,
+      PracticeSessionAssembler sessionAssembler,
       JsonPayloads jsonPayloads,
       PlatformTransactionManager transactionManager) {
     this.sessions = sessions;
@@ -128,6 +130,7 @@ public class PracticeSessionService {
     this.clockPolicy = clockPolicy;
     this.fingerprints = fingerprints;
     this.reportGenerator = reportGenerator;
+    this.sessionAssembler = sessionAssembler;
     this.jsonPayloads = jsonPayloads;
     this.writeTx = new TransactionTemplate(transactionManager);
     this.readTx = new TransactionTemplate(transactionManager);
@@ -145,11 +148,8 @@ public class PracticeSessionService {
   @Transactional(readOnly = true)
   public PracticeSessionPage listPracticeSessions(UUID callerId, UUID userId, PageParams paging) {
     requireSelfUser(callerId, userId);
-    Page<PracticeSessionResponse> page =
-        sessions
-            .findByUserId(userId, paging.toPageable(NEWEST_FIRST))
-            .map(session -> PracticeSessionResponse.of(session, jsonPayloads));
-    return PracticeSessionPage.of(page);
+    Page<PracticeSession> page = sessions.findByUserId(userId, paging.toPageable(NEWEST_FIRST));
+    return PracticeSessionPage.of(page, sessionAssembler.assemble(page.getContent()));
   }
 
   /**
@@ -185,7 +185,7 @@ public class PracticeSessionService {
   /** Returns one practice session owned by {@code callerId} ({@code SELF}). */
   @Transactional(readOnly = true)
   public PracticeSessionResponse getPracticeSession(UUID callerId, UUID sessionId) {
-    return PracticeSessionResponse.of(findOwnedSession(callerId, sessionId), jsonPayloads);
+    return sessionAssembler.assemble(findOwnedSession(callerId, sessionId));
   }
 
   /**
@@ -209,16 +209,13 @@ public class PracticeSessionService {
   public PracticeSessionEndResultResponse endPracticeSession(
       UUID callerId, UUID sessionId, PracticeSessionEndRequest request) {
     PracticeSession session = lockOwnedSession(callerId, sessionId);
-    if (!session.isInProgress()) {
-      PracticeReportResponse existingReport =
-          reports
-              .findBySessionId(sessionId)
-              .map(report -> PracticeReportResponse.of(report, jsonPayloads))
-              .orElse(null);
-      return new PracticeSessionEndResultResponse(
-          PracticeSessionResponse.of(session, jsonPayloads), existingReport);
-    }
-    return closeLockedSession(session, request.status(), request.endedAt());
+    Optional<PracticeReport> report =
+        session.isInProgress()
+            ? closeLockedSession(session, request.status(), request.endedAt())
+            : reports.findBySessionId(sessionId);
+    return new PracticeSessionEndResultResponse(
+        sessionAssembler.assemble(session),
+        report.map(stored -> PracticeReportResponse.of(stored, jsonPayloads)).orElse(null));
   }
 
   /**
@@ -360,7 +357,7 @@ public class PracticeSessionService {
             startedAt,
             fingerprint);
     sessions.saveAndFlush(created);
-    return new SessionCreateOutcome(PracticeSessionResponse.of(created, jsonPayloads), true);
+    return new SessionCreateOutcome(sessionAssembler.assemble(created), true);
   }
 
   private SessionCreateOutcome resolveExistingSession(
@@ -369,10 +366,11 @@ public class PracticeSessionService {
         || !existing.getRequestFingerprint().equals(fingerprint)) {
       throw new DomainException(ApiErrorCode.SESSION_ID_CONFLICT);
     }
-    return new SessionCreateOutcome(PracticeSessionResponse.of(existing, jsonPayloads), false);
+    return new SessionCreateOutcome(sessionAssembler.assemble(existing), false);
   }
 
-  private PracticeSessionEndResultResponse closeLockedSession(
+  /** Closes {@code session} and returns its flushed report, or empty when it has no runs. */
+  private Optional<PracticeReport> closeLockedSession(
       PracticeSession session, SessionStatus targetStatus, OffsetDateTime requestedEnd) {
     List<PracticeRun> sessionRuns = runs.findBySessionIdOrderByRunNumberAscIdAsc(session.getId());
     Instant latestRunEndedAt =
@@ -395,17 +393,15 @@ public class PracticeSessionService {
       session.end(SessionStatus.ABORTED, effectiveEndedAt, creditedSeconds);
     }
 
-    PracticeReportResponse reportResponse = null;
+    PracticeReport report = null;
     if (!sessionRuns.isEmpty()) {
       List<ComprehensiveFeedback> sessionFeedbacks = feedbacks.findBySessionId(session.getId());
-      PracticeReport report = reportGenerator.generate(session, sessionFeedbacks);
+      report = reportGenerator.generate(session, sessionFeedbacks);
       reports.saveAndFlush(report);
-      reportResponse = PracticeReportResponse.of(report, jsonPayloads);
     }
 
     sessions.flush();
-    return new PracticeSessionEndResultResponse(
-        PracticeSessionResponse.of(session, jsonPayloads), reportResponse);
+    return Optional.ofNullable(report);
   }
 
   private static void validateStatsRange(

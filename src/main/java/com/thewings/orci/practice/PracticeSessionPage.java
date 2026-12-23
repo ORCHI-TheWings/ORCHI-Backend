@@ -14,8 +14,9 @@ import org.springframework.data.domain.Page;
 @Schema(name = "PracticeSessionPage")
 public record PracticeSessionPage(List<PracticeSessionResponse> content, PageMeta page) {
 
-  /** Returns the response of a page of mapped sessions. */
-  public static PracticeSessionPage of(Page<PracticeSessionResponse> page) {
-    return new PracticeSessionPage(page.getContent(), PageMeta.of(page));
+  /** Returns the response of {@code page}, whose sessions were mapped to {@code content}. */
+  public static PracticeSessionPage of(
+      Page<PracticeSession> page, List<PracticeSessionResponse> content) {
+    return new PracticeSessionPage(content, PageMeta.of(page));
   }
 }
