@@ -17,6 +17,9 @@ import java.util.UUID;
  *
  * <p>A group without a parent is the top of a tree (the orchestra). {@code rootGroupId} is the
  * denormalized top of the tree; the top group points to itself. Groups are never re-parented.
+ *
+ * <p>The {@link GroupKind} is fixed at creation. Only a top group may be {@code PERSONAL}; it has
+ * no members besides its LEADER and no sub-groups.
  */
 @Entity
 @Table(name = "part_group")
@@ -33,6 +36,10 @@ public class PartGroup extends UuidEntity {
   private String name;
 
   @Enumerated(EnumType.STRING)
+  @Column(name = "kind", nullable = false, updatable = false)
+  private GroupKind kind;
+
+  @Enumerated(EnumType.STRING)
   @Column(name = "group_status", nullable = false)
   private GroupStatus groupStatus;
 
@@ -46,17 +53,18 @@ public class PartGroup extends UuidEntity {
    * Creates the top group of a new tree.
    *
    * @param name group name
+   * @param kind kind of the group, which never changes
    * @param now creation time, recorded as the start of the {@code ACTIVE} status
    */
-  public PartGroup(String name, Instant now) {
+  public PartGroup(String name, GroupKind kind, Instant now) {
     super(Ids.next());
     this.parentGroupId = null;
     this.rootGroupId = getId();
-    init(name, now);
+    init(name, kind, now);
   }
 
   /**
-   * Creates a direct sub-group of {@code parent} in the same tree.
+   * Creates a direct sub-group of {@code parent} in the same tree, always an {@code ENSEMBLE}.
    *
    * @param parent the parent group
    * @param name group name
@@ -66,11 +74,12 @@ public class PartGroup extends UuidEntity {
     super(Ids.next());
     this.parentGroupId = parent.getId();
     this.rootGroupId = parent.getRootGroupId();
-    init(name, now);
+    init(name, GroupKind.ENSEMBLE, now);
   }
 
-  private void init(String name, Instant now) {
+  private void init(String name, GroupKind kind, Instant now) {
     this.name = Objects.requireNonNull(name, "name");
+    this.kind = Objects.requireNonNull(kind, "kind");
     this.groupStatus = GroupStatus.ACTIVE;
     this.statusChangedAt = Objects.requireNonNull(now, "now");
   }
@@ -85,6 +94,10 @@ public class PartGroup extends UuidEntity {
 
   public String getName() {
     return name;
+  }
+
+  public GroupKind getKind() {
+    return kind;
   }
 
   public GroupStatus getGroupStatus() {

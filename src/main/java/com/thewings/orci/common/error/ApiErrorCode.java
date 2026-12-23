@@ -41,6 +41,8 @@ public enum ApiErrorCode implements ProblemCode {
   EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "이미 가입한 이메일입니다"),
   /** The user already has an active membership in the same tree. */
   ALREADY_MEMBER(HttpStatus.CONFLICT, "이미 이 악단의 구성원입니다"),
+  /** A personal group takes neither members nor sub-groups. */
+  PERSONAL_GROUP(HttpStatus.CONFLICT, "개인 그룹에는 구성원이나 하위 그룹을 추가할 수 없습니다"),
   /** A LEADER must hand over the role before leaving or moving. */
   LEADER_SUCCESSOR_REQUIRED(HttpStatus.CONFLICT, "후임 LEADER를 먼저 지정해야 합니다"),
   /** The only member of a group must delete the group instead of leaving it. */

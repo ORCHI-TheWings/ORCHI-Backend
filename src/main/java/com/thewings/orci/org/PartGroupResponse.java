@@ -10,11 +10,17 @@ import java.util.UUID;
  * @param parentGroupId the parent group; {@code null} for the top group of a tree
  * @param rootGroupId the top group of the tree; the top group itself for a top group
  * @param name group name
+ * @param kind {@code PERSONAL} or {@code ENSEMBLE}, fixed at creation
  * @param groupStatus {@code ACTIVE}, or {@code DISCARDED} after {@code deleteGroup}
  */
 @Schema(name = "PartGroup")
 public record PartGroupResponse(
-    UUID groupId, UUID parentGroupId, UUID rootGroupId, String name, GroupStatus groupStatus) {
+    UUID groupId,
+    UUID parentGroupId,
+    UUID rootGroupId,
+    String name,
+    GroupKind kind,
+    GroupStatus groupStatus) {
 
   /** Returns the response of {@code group}. */
   public static PartGroupResponse of(PartGroup group) {
@@ -23,6 +29,7 @@ public record PartGroupResponse(
         group.getParentGroupId(),
         group.getRootGroupId(),
         group.getName(),
+        group.getKind(),
         group.getGroupStatus());
   }
 }

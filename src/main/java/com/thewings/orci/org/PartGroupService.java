@@ -66,7 +66,7 @@ public class PartGroupService {
         .filter(User::isActive)
         .orElseThrow(() -> new DomainException(ApiErrorCode.ACCOUNT_WITHDRAWN));
     Instant now = clock.instant();
-    PartGroup group = groups.save(new PartGroup(request.name(), now));
+    PartGroup group = groups.save(new PartGroup(request.name(), request.kind(), now));
     memberships.save(
         new Membership(callerId, group.getId(), group.getId(), MembershipRole.LEADER, now));
     return PartGroupResponse.of(group);
@@ -97,8 +97,9 @@ public class PartGroupService {
    * LEADER, keeping the membership; that needs {@code MANAGER} of the leader's current group too.
    * Any other active user gets a new LEADER membership.
    *
-   * @throws DomainException {@code 403} when the caller may not manage the leader's current group;
-   *     {@code 400 INVALID_REFERENCE} when {@code leaderUserId} is not an active user; {@code 409
+   * @throws DomainException {@code 409 PERSONAL_GROUP} when the parent is a personal group; {@code
+   *     403} when the caller may not manage the leader's current group; {@code 400
+   *     INVALID_REFERENCE} when {@code leaderUserId} is not an active user; {@code 409
    *     LEADER_SUCCESSOR_REQUIRED} when the leader is LEADER of another group of the tree
    */
   @Transactional
@@ -107,6 +108,9 @@ public class PartGroupService {
     Optional<User> leaderUser = users.findByIdForShare(request.leaderUserId());
     PartGroup parent = lock.acquireTreeOf(parentGroupId);
     access.requireManager(callerId, parentGroupId);
+    if (parent.getKind() == GroupKind.PERSONAL) {
+      throw new DomainException(ApiErrorCode.PERSONAL_GROUP);
+    }
     UUID leaderId =
         leaderUser
             .filter(User::isActive)
