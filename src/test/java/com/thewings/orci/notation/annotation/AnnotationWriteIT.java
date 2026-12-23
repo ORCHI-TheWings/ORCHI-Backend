@@ -3,6 +3,7 @@ package com.thewings.orci.notation.annotation;
 import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -28,6 +29,7 @@ import com.thewings.orci.support.RecognitionFixtures.Spec;
 import com.thewings.orci.support.ScoreFixtures;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,7 +41,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-46 &amp; AT-48: annotation creation visibility/version rules and same-version measure checks.
+ * AT-21, AT-46 &amp; AT-48: private annotation creation rules, same-version measure checks, and no
+ * way to change shared annotations.
  */
 class AnnotationWriteIT extends IntegrationTestBase {
 
@@ -67,12 +70,11 @@ class AnnotationWriteIT extends IntegrationTestBase {
   }
 
   /**
-   * AT-46: SHARED requires AUTHOR(v) on a DRAFT (409 NOT_DRAFT on ACTIVE, 403 for another manager);
-   * PRIVATE requires VERSION_VIEWER(v) on an ACTIVE version (404 for MEMBER on DRAFT, 409
+   * AT-46: PRIVATE requires VERSION_VIEWER(v) on an ACTIVE version (404 for MEMBER on DRAFT, 409
    * NOT_ACTIVE for manager on DRAFT).
    */
   @Test
-  void visibilityAndVersionStatusRules() throws Exception {
+  void privateAnnotationNeedsVisibleActiveVersion() throws Exception {
     Account conductor = auth.newAccount("conductor");
     Account leader = auth.newAccount("leader");
     Account member = auth.newAccount("member");
@@ -83,23 +85,10 @@ class AnnotationWriteIT extends IntegrationTestBase {
 
     UUID scoreId = scores.createScore(leader, part, "S1");
     UUID va = versions.createAndPublishFirst(leader, scoreId);
-    UUID vd = versions.deriveDraft(leader, scoreId, va);
-
-    String sharedBody = memoBody("SHARED", null);
+    UUID vd = versions.createFirstDraft(leader, scores.createScore(leader, part, "S2"));
     String privateBody = memoBody("PRIVATE", null);
 
-    // 1. L posts SHARED on ACTIVE version VA -> 409 NOT_DRAFT; VA remains empty.
-    mvc.perform(
-            post("/api/v1/score-versions/" + va + "/annotations")
-                .with(bearer(leader.accessToken()))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(sharedBody))
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("NOT_DRAFT"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-draft"));
-    assertThat(annotations.findByVersionIdOrderByIdAsc(va)).isEmpty();
-
-    // 2. M posts PRIVATE on DRAFT version VD -> 404 (draft not visible to member); VD empty.
+    // 1. M posts PRIVATE on DRAFT version VD -> 404 (draft not visible to member); VD empty.
     mvc.perform(
             post("/api/v1/score-versions/" + vd + "/annotations")
                 .with(bearer(member.accessToken()))
@@ -108,42 +97,7 @@ class AnnotationWriteIT extends IntegrationTestBase {
         .andExpect(status().isNotFound());
     assertThat(annotations.findByVersionIdOrderByIdAsc(vd)).isEmpty();
 
-    // 3. C (other manager, not author of VD) posts SHARED on VD -> 403; VD empty.
-    mvc.perform(
-            post("/api/v1/score-versions/" + vd + "/annotations")
-                .with(bearer(conductor.accessToken()))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(sharedBody))
-        .andExpect(status().isForbidden());
-    assertThat(annotations.findByVersionIdOrderByIdAsc(vd)).isEmpty();
-
-    // 4. L (author of VD) posts SHARED on VD -> 201, authorId = L, detached = false.
-    String createdSharedBody =
-        mvc.perform(
-                post("/api/v1/score-versions/" + vd + "/annotations")
-                    .with(bearer(leader.accessToken()))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(sharedBody))
-            .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.versionId").value(vd.toString()))
-            .andExpect(jsonPath("$.authorId").value(leader.userId().toString()))
-            .andExpect(jsonPath("$.measureId").value(nullValue()))
-            .andExpect(jsonPath("$.annotationType").value("MEMO"))
-            .andExpect(jsonPath("$.visibility").value("SHARED"))
-            .andExpect(jsonPath("$.detached").value(false))
-            .andExpect(jsonPath("$.sourcePosition.page").value(0))
-            .andExpect(jsonPath("$.sourcePosition.x").value(1))
-            .andExpect(jsonPath("$.sourcePosition.y").value(2))
-            .andExpect(jsonPath("$.contentPayload.text").value("크게"))
-            .andReturn()
-            .getResponse()
-            .getContentAsString(StandardCharsets.UTF_8);
-    String sharedId = objectMapper.readTree(createdSharedBody).get("annotationId").asString();
-    mvc.perform(get("/api/v1/annotations/" + sharedId).with(bearer(leader.accessToken())))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.annotationId").value(sharedId));
-
-    // 5. M posts PRIVATE on ACTIVE version VA -> 201, Location header, authorId = M, detached =
+    // 2. M posts PRIVATE on ACTIVE version VA -> 201, Location header, authorId = M, detached =
     // false.
     var privateResult =
         mvc.perform(
@@ -154,8 +108,13 @@ class AnnotationWriteIT extends IntegrationTestBase {
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.versionId").value(va.toString()))
             .andExpect(jsonPath("$.authorId").value(member.userId().toString()))
+            .andExpect(jsonPath("$.measureId").value(nullValue()))
+            .andExpect(jsonPath("$.annotationType").value("MEMO"))
             .andExpect(jsonPath("$.visibility").value("PRIVATE"))
             .andExpect(jsonPath("$.detached").value(false))
+            .andExpect(jsonPath("$.sourcePosition.page").value(0))
+            .andExpect(jsonPath("$.sourcePosition.x").value(1))
+            .andExpect(jsonPath("$.sourcePosition.y").value(2))
             .andExpect(jsonPath("$.contentPayload.text").value("크게"))
             .andReturn();
     String privateId =
@@ -166,7 +125,7 @@ class AnnotationWriteIT extends IntegrationTestBase {
     assertThat(privateResult.getResponse().getHeader("Location"))
         .isEqualTo("/api/v1/annotations/" + privateId);
 
-    // 6. L posts PRIVATE on DRAFT version VD -> 409 NOT_ACTIVE; VD annotations unchanged (still 1).
+    // 3. L posts PRIVATE on DRAFT version VD -> 409 NOT_ACTIVE; VD empty.
     mvc.perform(
             post("/api/v1/score-versions/" + vd + "/annotations")
                 .with(bearer(leader.accessToken()))
@@ -175,9 +134,103 @@ class AnnotationWriteIT extends IntegrationTestBase {
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("NOT_ACTIVE"))
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-active"));
-    assertThat(annotations.findByVersionIdOrderByIdAsc(vd))
-        .extracting(a -> a.getId().toString())
-        .containsExactly(sharedId);
+    assertThat(annotations.findByVersionIdOrderByIdAsc(vd)).isEmpty();
+  }
+
+  /**
+   * AT-21 (3, 4, 5, 7): SHARED cannot be created (400), and an existing one cannot be patched or
+   * deleted by anyone who sees it, its author included, whatever the version status (403); who does
+   * not see it gets 404. PRIVATE creation still works.
+   */
+  @Test
+  void sharedAnnotationsChangeOnlyThroughSave() throws Exception {
+    Account conductor = auth.newAccount("conductor");
+    Account leader = auth.newAccount("leader");
+    Account member = auth.newAccount("member");
+    final Account outsider = auth.newAccount("outsider");
+
+    UUID root = org.createOrchestra(conductor, "R");
+    UUID part = org.createSubGroup(conductor, root, "P", leader.userId());
+    org.addMember(leader, part, member.userId());
+
+    UUID scoreId = scores.createScore(leader, part, "S1");
+    UUID v1 = versions.createFirstDraft(leader, scoreId);
+    versions.saveEdits(
+        conductor,
+        v1,
+        Map.of(
+            "baseVersionStatus",
+            "DRAFT",
+            "annotations",
+            Map.of(
+                "create",
+                List.of(
+                    Map.of(
+                        "sourcePosition",
+                        Map.of("page", 0, "x", 1, "y", 2),
+                        "annotationType",
+                        "MEMO",
+                        "contentPayload",
+                        Map.of("text", "공유"))))));
+    JsonNode before = listAnnotations(conductor, v1);
+    assertThat(before).hasSize(1);
+    assertThat(before.get(0).get("visibility").asString()).isEqualTo("SHARED");
+    assertThat(before.get(0).get("authorId").asString()).isEqualTo(conductor.userId().toString());
+    String sharedId = before.get(0).get("annotationId").asString();
+
+    // 3. C posts SHARED on V1 -> 400.
+    mvc.perform(
+            post("/api/v1/score-versions/" + v1 + "/annotations")
+                .with(bearer(conductor.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(memoBody("SHARED", null)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors[0].field").value("visibility"));
+
+    // 4 & 5. PATCH and DELETE on a -> 403 for its author C and the other viewers, 404 for O.
+    expectSharedWriteStatus(conductor, sharedId, 403);
+    expectSharedWriteStatus(leader, sharedId, 403);
+    expectSharedWriteStatus(member, sharedId, 403);
+    expectSharedWriteStatus(outsider, sharedId, 404);
+    assertThat(listAnnotations(conductor, v1)).isEqualTo(before);
+
+    // 7. M posts PRIVATE on V1 -> 201.
+    mvc.perform(
+            post("/api/v1/score-versions/" + v1 + "/annotations")
+                .with(bearer(member.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(memoBody("PRIVATE", null)))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.visibility").value("PRIVATE"));
+
+    // Once V1 is SUPERSEDED, managers still get 403, and M, who no longer sees V1, gets 404.
+    versions.saveNextVersion(conductor, v1);
+    expectSharedWriteStatus(conductor, sharedId, 403);
+    expectSharedWriteStatus(member, sharedId, 404);
+    assertThat(listAnnotations(conductor, v1)).isEqualTo(before);
+  }
+
+  private void expectSharedWriteStatus(Account caller, String annotationId, int expectedStatus)
+      throws Exception {
+    mvc.perform(
+            patch("/api/v1/annotations/" + annotationId)
+                .with(bearer(caller.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"contentPayload\":{\"text\":\"수정\"}}"))
+        .andExpect(status().is(expectedStatus));
+    mvc.perform(delete("/api/v1/annotations/" + annotationId).with(bearer(caller.accessToken())))
+        .andExpect(status().is(expectedStatus));
+  }
+
+  private JsonNode listAnnotations(Account caller, UUID versionId) throws Exception {
+    return objectMapper.readTree(
+        mvc.perform(
+                get("/api/v1/score-versions/" + versionId + "/annotations")
+                    .with(bearer(caller.accessToken())))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8));
   }
 
   /**

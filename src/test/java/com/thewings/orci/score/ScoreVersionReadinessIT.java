@@ -60,23 +60,19 @@ class ScoreVersionReadinessIT extends IntegrationTestBase {
     // Chain of 1 derived version: oneHopV1 -> oneHopV0.
     UUID oneHopScoreId = scores.createScore(leader, part, "S1-OneHop");
     UUID oneHopV0 = versions.createAndPublishFirst(leader, oneHopScoreId);
+    UUID oneHopV1 = versions.saveNextVersion(leader, oneHopV0);
     jobService.submit(JobType.RECOGNITION, oneHopV0, leader.userId());
-    UUID oneHopV1 = versions.deriveDraft(leader, oneHopScoreId, oneHopV0);
     final List<String> oneHopSql =
         SqlCapture.capture(() -> assertReadiness(leader, oneHopV1, "RECOGNIZING", 0));
 
     // Chain of 4 derived versions: v4 -> v3 -> v2 -> v1 -> v0.
-    // Publish v0..v3 before submitting the root recognition job so publishing v1 does not cancel
-    // v0's job on supersede.
+    // Save v1..v4 before submitting the root recognition job, which blocks saving.
     UUID fourHopScoreId = scores.createScore(leader, part, "S1-FourHop");
     UUID v0 = versions.createAndPublishFirst(leader, fourHopScoreId);
-    UUID v1 = versions.deriveDraft(leader, fourHopScoreId, v0);
-    versions.publish(leader, v1);
-    UUID v2 = versions.deriveDraft(leader, fourHopScoreId, v1);
-    versions.publish(leader, v2);
-    UUID v3 = versions.deriveDraft(leader, fourHopScoreId, v2);
-    versions.publish(leader, v3);
-    UUID v4 = versions.deriveDraft(leader, fourHopScoreId, v3);
+    UUID v1 = versions.saveNextVersion(leader, v0);
+    UUID v2 = versions.saveNextVersion(leader, v1);
+    UUID v3 = versions.saveNextVersion(leader, v2);
+    UUID v4 = versions.saveNextVersion(leader, v3);
     final ProcessingJob recognitionJob =
         jobService.submit(JobType.RECOGNITION, v0, leader.userId());
 
@@ -90,7 +86,7 @@ class ScoreVersionReadinessIT extends IntegrationTestBase {
         .filteredOn(sql -> sql.toLowerCase(Locale.ROOT).contains("with recursive"))
         .hasSize(1);
 
-    // RUNNING recognition job on the root also keeps the newest draft in RECOGNIZING.
+    // RUNNING recognition job on the root also keeps the newest version in RECOGNIZING.
     jobService.markRunning(recognitionJob.getId(), NOW);
     assertReadiness(leader, v4, "RECOGNIZING", 0);
 
@@ -108,7 +104,7 @@ class ScoreVersionReadinessIT extends IntegrationTestBase {
     UUID scoreId = scores.createScore(leader, part, "S-Cycle");
 
     UUID v0 = versions.createAndPublishFirst(leader, scoreId);
-    UUID v1 = versions.deriveDraft(leader, scoreId, v0);
+    UUID v1 = versions.saveNextVersion(leader, v0);
 
     assertThat(scoreVersions.findBaseChainRootId(v0)).contains(v0);
     assertThat(scoreVersions.findBaseChainRootId(v1)).contains(v0);
@@ -130,7 +126,7 @@ class ScoreVersionReadinessIT extends IntegrationTestBase {
       mvc.perform(get("/api/v1/score-versions/" + versionId).with(bearer(caller.accessToken())))
           .andExpect(status().isOk())
           .andExpect(jsonPath("$.versionId").value(versionId.toString()))
-          .andExpect(jsonPath("$.versionStatus").value("DRAFT"))
+          .andExpect(jsonPath("$.versionStatus").value("ACTIVE"))
           .andExpect(jsonPath("$.readiness").value(expectedReadiness))
           .andExpect(jsonPath("$.uncertainElementCount").value(expectedUncertainCount));
     } catch (Exception exception) {

@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.thewings.orci.support.AuthFixtures.Account;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.MediaType;
@@ -15,7 +15,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** API helper for creating, deriving and publishing score versions in {@code score} tests. */
+/** API helper for creating score versions and saving edits on them in integration tests. */
 public final class ScoreVersionTestHelper {
 
   private final MockMvc mvc;
@@ -29,31 +29,44 @@ public final class ScoreVersionTestHelper {
 
   /** Creates a first draft version on {@code scoreId} and returns its {@code versionId}. */
   public UUID createFirstDraft(Account manager, UUID scoreId) {
-    return createDraft(manager, scoreId, null, null);
-  }
-
-  /** Creates a derived draft version on {@code scoreId} and returns its {@code versionId}. */
-  public UUID deriveDraft(Account manager, UUID scoreId, UUID baseVersionId) {
-    return createDraft(manager, scoreId, baseVersionId, null);
-  }
-
-  /** Creates a draft version with optional {@code baseVersionId} and {@code changeSummary}. */
-  public UUID createDraft(Account manager, UUID scoreId, UUID baseVersionId, String changeSummary) {
-    Map<String, Object> body = new LinkedHashMap<>();
-    if (baseVersionId != null) {
-      body.put("baseVersionId", baseVersionId);
-    }
-    if (changeSummary != null) {
-      body.put("changeSummary", changeSummary);
-    }
     JsonNode response =
-        expect(post("/api/v1/scores/" + scoreId + "/score-versions"), manager, body, 201);
+        expect(post("/api/v1/scores/" + scoreId + "/score-versions"), manager, Map.of(), 201);
     return UUID.fromString(response.get("versionId").asString());
   }
 
-  /** Publishes {@code versionId} as {@code manager}. */
+  /** Publishes the draft {@code versionId} as {@code manager} by saving it without edits. */
   public JsonNode publish(Account manager, UUID versionId) {
-    return expect(post("/api/v1/score-versions/" + versionId + "/publish"), manager, null, 200);
+    return saveEdits(manager, versionId, Map.of("baseVersionStatus", "DRAFT"));
+  }
+
+  /** Saves {@code body} on {@code versionId} and returns the resulting active version. */
+  public JsonNode saveEdits(Account manager, UUID versionId, Map<String, ?> body) {
+    return expect(post("/api/v1/score-versions/" + versionId + "/save-edits"), manager, body, 200);
+  }
+
+  /**
+   * Replaces the active version {@code activeVersionId} with a new one by saving {@link
+   * #sharedMemoEdit()} and returns the new {@code versionId}.
+   */
+  public UUID saveNextVersion(Account manager, UUID activeVersionId) {
+    return UUID.fromString(
+        saveEdits(manager, activeVersionId, sharedMemoEdit()).get("versionId").asString());
+  }
+
+  /**
+   * Returns a save request on an {@code ACTIVE} version that adds one shared memo without a
+   * measure, the smallest edit that also works on a version without measures.
+   */
+  public static Map<String, Object> sharedMemoEdit() {
+    Map<String, Object> memo =
+        Map.of(
+            "sourcePosition",
+            Map.of("page", 0, "x", 0, "y", 0),
+            "annotationType",
+            "MEMO",
+            "contentPayload",
+            Map.of("text", "새 버전"));
+    return Map.of("baseVersionStatus", "ACTIVE", "annotations", Map.of("create", List.of(memo)));
   }
 
   /** Discards {@code versionId} as {@code caller}. */

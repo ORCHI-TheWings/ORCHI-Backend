@@ -27,6 +27,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -59,6 +61,7 @@ class FileRegistrationIT extends IntegrationTestBase {
   @Autowired StorageProperties storageProperties;
   @Autowired ScoreFileRepository scoreFiles;
   @Autowired JobService jobService;
+  @Autowired JdbcTemplate jdbc;
 
   AuthFixtures auth;
   OrgFixtures org;
@@ -90,7 +93,7 @@ class FileRegistrationIT extends IntegrationTestBase {
     // Prepare derived draft VD on a separate score so we can test 409 DERIVED_VERSION.
     UUID scoreDerived = scores.createScore(leader, part, "SD");
     UUID activeBase = versions.createAndPublishFirst(leader, scoreDerived);
-    final UUID derivedDraft = versions.deriveDraft(leader, scoreDerived, activeBase);
+    final UUID derivedDraft = insertDerivedDraft(leader, scoreDerived, activeBase);
 
     // Issue upload URL for V (PNG, 1000 bytes, order 0).
     JsonNode issued =
@@ -216,22 +219,50 @@ class FileRegistrationIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.downloadUrl").isString())
         .andExpect(jsonPath("$.downloadUrlExpiresAt").isString());
 
-    // Also verify deriving from a published version copies ScoreFile rows sharing the same fileUri.
+    // Also verify the version saved from a published one gets ScoreFile rows sharing the fileUri.
     jobService.fail(jobs.get(0).getId(), "test_error");
     versions.publish(leader, versionId);
-    UUID derivedWithFiles = versions.deriveDraft(leader, scoreId, versionId);
+    UUID savedVersion = versions.saveNextVersion(leader, versionId);
     mvc.perform(
-            get("/api/v1/score-versions/" + derivedWithFiles + "/score-files")
+            get("/api/v1/score-versions/" + savedVersion + "/score-files")
                 .with(bearer(leader.accessToken())))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(1))
-        .andExpect(jsonPath("$[0].versionId").value(derivedWithFiles.toString()))
+        .andExpect(jsonPath("$[0].versionId").value(savedVersion.toString()))
         .andExpect(jsonPath("$[0].fileUri").value(expectedFinalKey));
-    // Derived version with copied files still rejects registration with DERIVED_VERSION (not
+    // Derived draft with copied files still rejects registration with DERIVED_VERSION (not
     // FILES_ALREADY_REGISTERED).
+    UUID derivedWithFiles = insertDerivedDraft(leader, scoreId, savedVersion);
+    assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(derivedWithFiles)).hasSize(1);
     register(leader, derivedWithFiles, objectKey)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("DERIVED_VERSION"));
+  }
+
+  /**
+   * Inserts a derived draft with its base's {@code score_file} rows, as left behind by the removed
+   * draft editing API; no operation commits a derived draft any more.
+   */
+  private UUID insertDerivedDraft(Account author, UUID scoreId, UUID baseVersionId) {
+    UUID draftId = Ids.next();
+    Timestamp now = Timestamp.from(NOW);
+    jdbc.update(
+        "INSERT INTO score_version (version_id, score_id, base_version_id, created_by,"
+            + " version_status, created_at, status_changed_at)"
+            + " VALUES (?, ?, ?, ?, 'DRAFT', ?, ?)",
+        draftId,
+        scoreId,
+        baseVersionId,
+        author.userId(),
+        now,
+        now);
+    jdbc.update(
+        "INSERT INTO score_file (file_id, version_id, file_uri, file_type, file_order)"
+            + " SELECT gen_random_uuid(), ?, file_uri, file_type, file_order"
+            + " FROM score_file WHERE version_id = ?",
+        draftId,
+        baseVersionId);
+    return draftId;
   }
 
   /**

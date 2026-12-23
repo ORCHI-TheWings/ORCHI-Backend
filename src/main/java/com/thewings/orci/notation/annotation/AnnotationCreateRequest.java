@@ -14,7 +14,7 @@ import java.util.UUID;
  * @param sourcePosition page and coordinates in the original score
  * @param annotationType kind of annotation (immutable after creation)
  * @param contentPayload text, stroke or marking data
- * @param visibility {@code SHARED} on drafts only, {@code PRIVATE} on active versions only
+ * @param visibility must be {@code PRIVATE}; shared annotations are added by saving score edits
  */
 @Schema(name = "AnnotationCreateRequest")
 public record AnnotationCreateRequest(
@@ -22,4 +22,4 @@ public record AnnotationCreateRequest(
     @NotNull Map<String, Object> sourcePosition,
     @NotNull AnnotationType annotationType,
     @NotNull Map<String, Object> contentPayload,
-    @NotNull AnnotationVisibility visibility) {}
+    @NotNull @PrivateOnly @Schema(allowableValues = "PRIVATE") AnnotationVisibility visibility) {}

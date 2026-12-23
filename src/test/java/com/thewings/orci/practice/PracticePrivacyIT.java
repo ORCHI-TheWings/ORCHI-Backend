@@ -130,9 +130,8 @@ class PracticePrivacyIT extends IntegrationTestBase {
     final UUID feedbackId =
         UUID.fromString(objectMapper.readTree(feedbacksJson).get(0).get("feedbackId").asString());
 
-    // Publish V2 so V1 becomes SUPERSEDED.
-    UUID v2 = versions.deriveDraft(leader, score, v1);
-    versions.publish(leader, v2);
+    // Save V2 so V1 becomes SUPERSEDED.
+    versions.saveNextVersion(leader, v1);
 
     // 1. LEADER L querying M's session, runs, feedbacks, report -> all 404.
     mvc.perform(get("/api/v1/practice-sessions/" + sessionId).with(bearer(leader.accessToken())))

@@ -19,6 +19,7 @@ import com.thewings.orci.notation.MeasureRepository;
 import com.thewings.orci.notation.MusicElementRepository;
 import com.thewings.orci.notation.RecognitionStatus;
 import com.thewings.orci.score.ScoreVersionTestHelper;
+import com.thewings.orci.score.version.ScoreVersionService;
 import com.thewings.orci.support.AuthFixtures;
 import com.thewings.orci.support.AuthFixtures.Account;
 import com.thewings.orci.support.IntegrationTestBase;
@@ -53,7 +54,11 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * AT-49 &amp; AT-50: publish carry-over of PRIVATE annotations by measure stableKey and
- * serialization of PRIVATE annotation writes with version publishing.
+ * serialization of PRIVATE annotation writes with saving a new version.
+ *
+ * <p>A saved version always has every measure of its base, so the tests that need an unmatched
+ * measure derive a draft through {@link ScoreVersionService} and remove the measure before
+ * publishing it.
  */
 class AnnotationCarryOverIT extends IntegrationTestBase {
 
@@ -64,6 +69,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
   @Autowired MusicElementRepository elements;
   @Autowired JobService jobService;
   @Autowired JsonPayloads jsonPayloads;
+  @Autowired ScoreVersionService versionService;
 
   AuthFixtures auth;
   OrgFixtures org;
@@ -83,8 +89,8 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
   /**
    * AT-49: publishing V2 carries over all PRIVATE annotations from V1 with new IDs, matches
    * measures by stableKey, marks unmatched linked ones detached=true with measureId=null, leaves
-   * unlinked ones detached=false, excludes V1's SHARED annotation, preserves all V1 annotations,
-   * and enforces detached=false-only on PATCH.
+   * unlinked ones detached=false, ignores V1's SHARED annotation, preserves all V1 annotations, and
+   * enforces detached=false-only on PATCH.
    */
   @Test
   void publishCarriesPrivateAnnotations() throws Exception {
@@ -99,7 +105,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
     UUID scoreId = scores.createScore(leader, part, "S1");
     UUID sp1 = scores.createScorePart(leader, scoreId, "1st");
 
-    // Create V1 with measures m1 and m2, plus 1 SHARED annotation before publish.
+    // Create V1 with measures m1 and m2, plus 1 SHARED annotation saved on publish.
     UUID v1 = versions.createFirstDraft(leader, scoreId);
     Result v1Seeded =
         recognition.complete(
@@ -122,10 +128,26 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
     UUID v1M1 = v1Seeded.measures().get(0).getId();
     UUID v1M2 = v1Seeded.measures().get(1).getId();
 
-    JsonNode v1Shared =
-        createAnnotation(
-            leader, v1, "SHARED", v1M1, Map.of("page", 0, "x", 5, "y", 5), Map.of("text", "공유"));
-    versions.publish(leader, v1);
+    versions.saveEdits(
+        leader,
+        v1,
+        Map.of(
+            "baseVersionStatus",
+            "DRAFT",
+            "annotations",
+            Map.of(
+                "create",
+                List.of(
+                    Map.of(
+                        "measureId",
+                        v1M1,
+                        "sourcePosition",
+                        Map.of("page", 0, "x", 5, "y", 5),
+                        "annotationType",
+                        "MEMO",
+                        "contentPayload",
+                        Map.of("text", "공유"))))));
+    final UUID v1SharedId = annotations.findByVersionIdOrderByIdAsc(v1).get(0).getId();
 
     // M creates 3 PRIVATE annotations on ACTIVE V1: on m1, on m2, and without a measure.
     Map<String, Object> pos1 = Map.of("page", 0, "x", 10, "y", 11);
@@ -142,7 +164,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
 
     final Set<String> v1AnnotationIds =
         Set.of(
-            v1Shared.get("annotationId").asString(),
+            v1SharedId.toString(),
             v1PrivM1.get("annotationId").asString(),
             v1PrivM2.get("annotationId").asString(),
             v1PrivFree.get("annotationId").asString());
@@ -150,7 +172,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
     assertThat(v1BeforePublish).hasSize(4);
 
     // Derive draft V2 from V1 and remove V2's m2 measure row (and its elements) via fixture.
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
+    UUID v2 = versionService.deriveScoreVersion(leader.userId(), v1, null);
     List<Measure> v2Measures = measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(v2);
     final Measure v2M1 =
         v2Measures.stream().filter(m -> "m1".equals(m.getStableKey())).findFirst().orElseThrow();
@@ -179,7 +201,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
     JsonNode v2List = objectMapper.readTree(v2ListBody);
     assertThat(v2List).hasSize(3);
 
-    // Verify no SHARED annotation exists in V2 at all (even as manager / in DB).
+    // Publishing itself carries no SHARED annotation: V2 has none at all (even in DB).
     assertThat(annotations.findByVersionIdOrderByIdAsc(v2)).hasSize(3);
     assertThat(
             annotations.findByVersionIdAndVisibilityOrderByIdAsc(v2, AnnotationVisibility.SHARED))
@@ -307,7 +329,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
         Map.of("page", 0, "x", 20, "y", 21),
         Map.of("text", "relink target"));
 
-    UUID v2 = versions.deriveDraft(leader, scoreId, v1);
+    UUID v2 = versionService.deriveScoreVersion(leader.userId(), v1, null);
     List<Measure> v2Measures = measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(v2);
     final Measure v2M1 =
         v2Measures.stream().filter(m -> "m1".equals(m.getStableKey())).findFirst().orElseThrow();
@@ -352,8 +374,8 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
 
   /**
    * AT-50: SUPERSEDED version rejects PRIVATE PATCH/DELETE/POST with 409 NOT_ACTIVE; concurrent
-   * PRIVATE POST on W1 and publish of W2 serialize under ScoreLock so W1 never holds an annotation
-   * missing from W2.
+   * PRIVATE POST on W1 and saving W2 from W1 serialize under ScoreLock so W1 never holds an
+   * annotation missing from W2.
    */
   @Test
   void supersededVersionRejectsPrivateWrites() throws Exception {
@@ -370,8 +392,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
         createAnnotation(
             leader, v1, "PRIVATE", null, Map.of("page", 0, "x", 1, "y", 2), Map.of("text", "L필기"));
     String plId = pl.get("annotationId").asString();
-    UUID v2 = versions.deriveDraft(conductor, scoreA, v1);
-    versions.publish(conductor, v2);
+    versions.saveNextVersion(conductor, v1);
 
     List<AnnotationSnapshot> v1Before = snapshotDbAnnotations(v1);
 
@@ -406,7 +427,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-active"));
     assertThat(snapshotDbAnnotations(v1)).containsExactlyElementsOf(v1Before);
 
-    // Score SB: active W1 (measure stableKey m1) and unpublished draft W2 (base W1, author C, m1).
+    // Score SB: active W1 (measure stableKey m1).
     UUID scoreB = scores.createScore(leader, part, "SB");
     UUID spB = scores.createScorePart(leader, scoreB, "1st");
     UUID w1 = versions.createFirstDraft(leader, scoreB);
@@ -424,23 +445,22 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
     UUID w1M1 = w1Seeded.measures().get(0).getId();
     versions.publish(leader, w1);
 
-    UUID w2 = versions.deriveDraft(conductor, scoreB, w1);
-    final UUID w2M1 =
-        measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(w2).stream()
-            .filter(m -> "m1".equals(m.getStableKey()))
-            .findFirst()
-            .orElseThrow()
-            .getId();
-
+    final String saveBody =
+        objectMapper.writeValueAsString(
+            Map.of(
+                "baseVersionStatus",
+                "ACTIVE",
+                "measures",
+                List.of(Map.of("measureId", w1M1, "isExcluded", true))));
     String raceBody =
         annotationJson("PRIVATE", w1M1, Map.of("page", 0, "x", 7, "y", 8), Map.of("text", "동시 필기"));
 
-    // 4. Concurrently: L POST PRIVATE on W1 (m1) vs C POST publish on W2 behind a latch.
+    // 4. Concurrently: L POST PRIVATE on W1 (m1) vs C saving edits on W1 behind a latch.
     CountDownLatch ready = new CountDownLatch(2);
     CountDownLatch go = new CountDownLatch(1);
     ExecutorService pool = Executors.newFixedThreadPool(2);
     MockHttpServletResponse annotateResponse;
-    MockHttpServletResponse publishResponse;
+    MockHttpServletResponse saveResponse;
     try {
       Future<MockHttpServletResponse> annotateFuture =
           pool.submit(
@@ -455,14 +475,16 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
                     .andReturn()
                     .getResponse();
               });
-      final Future<MockHttpServletResponse> publishFuture =
+      final Future<MockHttpServletResponse> saveFuture =
           pool.submit(
               () -> {
                 ready.countDown();
                 go.await();
                 return mvc.perform(
-                        post("/api/v1/score-versions/" + w2 + "/publish")
-                            .with(bearer(conductor.accessToken())))
+                        post("/api/v1/score-versions/" + w1 + "/save-edits")
+                            .with(bearer(conductor.accessToken()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(saveBody))
                     .andReturn()
                     .getResponse();
               });
@@ -470,19 +492,28 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
       go.countDown();
 
       annotateResponse = annotateFuture.get(15, TimeUnit.SECONDS);
-      publishResponse = publishFuture.get(15, TimeUnit.SECONDS);
+      saveResponse = saveFuture.get(15, TimeUnit.SECONDS);
     } finally {
       pool.shutdownNow();
     }
 
-    assertThat(publishResponse.getStatus()).isEqualTo(200);
+    assertThat(saveResponse.getStatus()).isEqualTo(200);
     assertThat(annotateResponse.getStatus()).isIn(201, 409);
+
+    UUID w2 =
+        UUID.fromString(
+            objectMapper
+                .readTree(saveResponse.getContentAsString(StandardCharsets.UTF_8))
+                .get("versionId")
+                .asString());
+    final UUID w2M1 =
+        measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(w2).get(0).getId();
 
     List<Annotation> w1Annotations = annotations.findByVersionIdOrderByIdAsc(w1);
     List<Annotation> w2Annotations = annotations.findByVersionIdOrderByIdAsc(w2);
 
     if (annotateResponse.getStatus() == 201) {
-      // Annotation committed before publish: both W1 and W2 have L's annotation (carried over).
+      // Annotation committed before the save: both W1 and W2 have L's annotation (carried over).
       assertThat(w1Annotations).hasSize(1);
       assertThat(w2Annotations).hasSize(1);
       Annotation onW1 = w1Annotations.get(0);
@@ -496,7 +527,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
       assertThat(jsonPayloads.read(onW2.getContentPayload()))
           .isEqualTo(jsonPayloads.read(onW1.getContentPayload()));
     } else {
-      // Publish committed first: annotation rejected with 409 NOT_ACTIVE and absent from W1 & W2.
+      // Save committed first: annotation rejected with 409 NOT_ACTIVE and absent from W1 & W2.
       JsonNode conflict =
           objectMapper.readTree(annotateResponse.getContentAsString(StandardCharsets.UTF_8));
       assertThat(conflict.get("code").asString()).isEqualTo("NOT_ACTIVE");

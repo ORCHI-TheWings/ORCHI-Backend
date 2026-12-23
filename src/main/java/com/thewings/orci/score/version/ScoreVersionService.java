@@ -37,7 +37,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Score version operations ({@code /score-versions} and {@code /scores/{scoreId}/...}).
+ * Score version operations ({@code /score-versions} and {@code /scores/{scoreId}/...}), and the
+ * derivation and publishing steps of saving score edits, which have no operation of their own.
  *
  * <p>Every mutating operation acquires {@link ScoreLock} as its first statement before reading or
  * checking version state. At most one {@code DRAFT} and at most one {@code ACTIVE} version exist
@@ -112,55 +113,43 @@ public class ScoreVersionService {
   }
 
   /**
-   * Creates a first {@code DRAFT} version or derives a {@code DRAFT} from the current {@code
-   * ACTIVE} version ({@code MANAGER(소유 그룹)}).
+   * Creates the first version of {@code scoreId} as a {@code DRAFT} ({@code MANAGER(소유 그룹)}).
+   * Discarded versions do not count.
    *
    * @throws DomainException {@code 409 DRAFT_ALREADY_OPEN} when a draft is already open; {@code 409
-   *     BASE_VERSION_REQUIRED} when {@code baseVersionId} is omitted on a score that already has a
-   *     non-discarded version; {@code 409 INVALID_BASE_VERSION} when {@code baseVersionId} is not
-   *     the current {@code ACTIVE} version of {@code scoreId}
+   *     VERSION_ALREADY_EXISTS} when the score has any other non-discarded version
    */
   @Transactional
   public ScoreVersionResponse createScoreVersion(
       UUID callerId, UUID scoreId, ScoreVersionCreateRequest request) {
     Score score = scoreLock.acquire(scoreId);
     scoreAccess.requireManager(callerId, score);
-
-    Optional<ScoreVersion> openDraft =
-        versions.findByScoreIdAndVersionStatus(scoreId, VersionStatus.DRAFT);
-    if (openDraft.isPresent()) {
-      throw draftAlreadyOpen(openDraft.get());
+    requireNoOpenDraft(scoreId);
+    if (versions.existsByScoreIdAndVersionStatusNot(scoreId, VersionStatus.DISCARDED)) {
+      throw new DomainException(ApiErrorCode.VERSION_ALREADY_EXISTS);
     }
+    return toResponse(insertDraft(scoreId, null, callerId, request.changeSummary()));
+  }
 
-    UUID baseVersionId = request.baseVersionId();
-    if (baseVersionId == null) {
-      if (versions.existsByScoreIdAndVersionStatusNot(scoreId, VersionStatus.DISCARDED)) {
-        throw new DomainException(ApiErrorCode.BASE_VERSION_REQUIRED);
-      }
-    } else {
-      Optional<ScoreVersion> base = versions.findById(baseVersionId);
-      if (base.isEmpty() || !base.get().getScoreId().equals(scoreId) || !base.get().isActive()) {
-        throw new DomainException(ApiErrorCode.INVALID_BASE_VERSION);
-      }
-    }
+  /**
+   * Derives a {@code DRAFT} from the {@code ACTIVE} version {@code baseVersionId} ({@code
+   * MANAGER(소유 그룹)}), copying its {@code ScoreFile} rows and invoking {@link
+   * VersionLifecycleHook#onDerived}. Called only while saving score edits, which then publishes the
+   * draft in the same transaction.
+   *
+   * @return the ID of the derived draft
+   * @throws DomainException {@code 409 DRAFT_ALREADY_OPEN} when the score already has a draft
+   */
+  @Transactional
+  public UUID deriveScoreVersion(UUID callerId, UUID baseVersionId, String changeSummary) {
+    ScoreVersion base = scoreLock.acquireVersion(baseVersionId);
+    scoreAccess.requireVersionManager(callerId, base, findScore(base.getScoreId()));
+    requireNoOpenDraft(base.getScoreId());
 
-    ScoreVersion created =
-        new ScoreVersion(
-            scoreId, baseVersionId, callerId, request.changeSummary(), clock.instant());
-    try {
-      versions.saveAndFlush(created);
-    } catch (DataIntegrityViolationException exception) {
-      if (DatabaseConstraints.violated(exception, ONE_DRAFT_INDEX)) {
-        throw new DomainException(ApiErrorCode.DRAFT_ALREADY_OPEN);
-      }
-      throw exception;
-    }
-
-    if (baseVersionId != null) {
-      copyScoreFileRows(baseVersionId, created.getId());
-      versionHooks.orderedStream().forEach(hook -> hook.onDerived(baseVersionId, created.getId()));
-    }
-    return toResponse(created);
+    UUID derivedId = insertDraft(base.getScoreId(), baseVersionId, callerId, changeSummary).getId();
+    copyScoreFileRows(baseVersionId, derivedId);
+    versionHooks.orderedStream().forEach(hook -> hook.onDerived(baseVersionId, derivedId));
+    return derivedId;
   }
 
   /** Returns the version ({@code VERSION_VIEWER(v)}). */
@@ -170,29 +159,9 @@ public class ScoreVersionService {
   }
 
   /**
-   * Updates {@code changeSummary} of a {@code DRAFT} version ({@code AUTHOR(v)}).
-   *
-   * @throws DomainException {@code 409 NOT_DRAFT} when the version is not a {@code DRAFT}
-   */
-  @Transactional
-  public ScoreVersionResponse updateScoreVersion(
-      UUID callerId, UUID versionId, ScoreVersionUpdateRequest request) {
-    ScoreVersion version = scoreLock.acquireVersion(versionId);
-    Score score = findScore(version.getScoreId());
-    scoreAccess.requireAuthor(callerId, version, score);
-    if (!version.isDraft()) {
-      throw new DomainException(ApiErrorCode.NOT_DRAFT);
-    }
-    if (request.changeSummary() != null) {
-      version.updateChangeSummary(request.changeSummary());
-    }
-    return toResponse(version);
-  }
-
-  /**
    * Publishes a {@code DRAFT} version as {@code ACTIVE} ({@code MANAGER(소유 그룹)}), superseding any
    * previous {@code ACTIVE} version, queuing an {@code ACCOMPANIMENT} job and invoking {@link
-   * VersionLifecycleHook#onPublished}.
+   * VersionLifecycleHook#onPublished}. Called only while saving score edits.
    *
    * @throws DomainException {@code 409 NOT_DRAFT} when the version is not a {@code DRAFT}; {@code
    *     409 VERSION_NOT_READY} when the version's readiness is {@code RECOGNIZING}; {@code 409
@@ -261,6 +230,28 @@ public class ScoreVersionService {
     version.discard(clock.instant());
     versions.flush();
     return toResponse(version);
+  }
+
+  private void requireNoOpenDraft(UUID scoreId) {
+    Optional<ScoreVersion> openDraft =
+        versions.findByScoreIdAndVersionStatus(scoreId, VersionStatus.DRAFT);
+    if (openDraft.isPresent()) {
+      throw draftAlreadyOpen(openDraft.get());
+    }
+  }
+
+  private ScoreVersion insertDraft(
+      UUID scoreId, UUID baseVersionId, UUID callerId, String changeSummary) {
+    ScoreVersion draft =
+        new ScoreVersion(scoreId, baseVersionId, callerId, changeSummary, clock.instant());
+    try {
+      return versions.saveAndFlush(draft);
+    } catch (DataIntegrityViolationException exception) {
+      if (DatabaseConstraints.violated(exception, ONE_DRAFT_INDEX)) {
+        throw new DomainException(ApiErrorCode.DRAFT_ALREADY_OPEN);
+      }
+      throw exception;
+    }
   }
 
   private void copyScoreFileRows(UUID baseVersionId, UUID derivedVersionId) {

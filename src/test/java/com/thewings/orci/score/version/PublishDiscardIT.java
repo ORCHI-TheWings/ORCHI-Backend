@@ -31,11 +31,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
-/** AT-38: concurrent publish serialization, stale base rejection, and discard permission rules. */
+/** AT-38: concurrent save serialization, stale base rejection, and discard permission rules. */
 class PublishDiscardIT extends IntegrationTestBase {
 
   @Autowired MockMvc mvc;
@@ -56,21 +57,18 @@ class PublishDiscardIT extends IntegrationTestBase {
     versions = new ScoreVersionTestHelper(mvc, objectMapper);
   }
 
-  /**
-   * AT-38: concurrent publish, STALE_BASE_VERSION, and AUTHOR / ABOVE_AUTHOR / withdrawn discard.
-   */
+  /** AT-38: concurrent saves, STALE_BASE_VERSION, and AUTHOR / ABOVE_AUTHOR / withdrawn discard. */
   @Test
-  void concurrentPublishStaleBaseAndDiscardPermissions() throws Exception {
+  void concurrentSavesStaleBaseAndDiscardPermissions() throws Exception {
     Account conductor = auth.newAccount("conductor");
     Account leader = auth.newAccount("leader");
     Account formerLeader = auth.newAccount("former");
     UUID root = org.createOrchestra(conductor, "R");
     UUID part = org.createSubGroup(conductor, root, "P", leader.userId());
 
-    // S1: active VA + draft VD (base VA, authored by L).
+    // S1: active VA.
     UUID s1 = scores.createScore(leader, part, "S1");
-    UUID va = versions.createAndPublishFirst(leader, s1);
-    UUID vd = versions.deriveDraft(leader, s1, va);
+    final UUID va = versions.createAndPublishFirst(leader, s1);
 
     // S2: draft VC authored by C.
     UUID s2 = scores.createScore(leader, part, "S2");
@@ -80,11 +78,11 @@ class PublishDiscardIT extends IntegrationTestBase {
     UUID s3 = scores.createScore(leader, part, "S3");
     final UUID vl = versions.createFirstDraft(leader, s3);
 
-    // S4: active V4B (superseding V4A) + stale draft VO pointing to V4A.
+    // S4: active V4B (superseding V4A) + stale draft VO pointing to V4A, as the removed draft
+    // editing API could leave behind.
     UUID s4 = scores.createScore(leader, part, "S4");
     UUID v4a = versions.createAndPublishFirst(leader, s4);
-    UUID v4b = versions.deriveDraft(leader, s4, v4a);
-    versions.publish(leader, v4b);
+    final UUID v4b = versions.saveNextVersion(leader, v4a);
     final UUID vo =
         scoreVersions
             .saveAndFlush(new ScoreVersion(s4, v4a, leader.userId(), "stale", NOW))
@@ -103,15 +101,16 @@ class PublishDiscardIT extends IntegrationTestBase {
             .saveAndFlush(new ScoreVersion(s5, null, formerLeader.userId(), "old draft", NOW))
             .getId();
 
-    // 1. Two concurrent publish requests on VD (L and C behind a latch).
+    // 1. Two concurrent saves on VA (L and C behind a latch).
     CountDownLatch ready = new CountDownLatch(2);
     CountDownLatch go = new CountDownLatch(1);
     ExecutorService pool = Executors.newFixedThreadPool(2);
+    UUID vd;
     try {
       Future<MockHttpServletResponse> f1 =
-          pool.submit(() -> performPublishAfterLatch(leader, vd, ready, go));
+          pool.submit(() -> performSaveAfterLatch(leader, va, ready, go));
       Future<MockHttpServletResponse> f2 =
-          pool.submit(() -> performPublishAfterLatch(conductor, vd, ready, go));
+          pool.submit(() -> performSaveAfterLatch(conductor, va, ready, go));
       assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
       go.countDown();
 
@@ -129,13 +128,23 @@ class PublishDiscardIT extends IntegrationTestBase {
               .readTree(conflict.getContentAsString(StandardCharsets.UTF_8))
               .get("code")
               .asString();
-      assertThat(conflictCode).isEqualTo("NOT_DRAFT");
+      assertThat(conflictCode).isEqualTo("STALE_BASE_VERSION");
+
+      MockHttpServletResponse saved =
+          responses.stream().filter(r -> r.getStatus() == 200).findFirst().orElseThrow();
+      vd =
+          UUID.fromString(
+              objectMapper
+                  .readTree(saved.getContentAsString(StandardCharsets.UTF_8))
+                  .get("versionId")
+                  .asString());
     } finally {
       pool.shutdownNow();
     }
 
     List<ScoreVersion> s1Versions =
         scoreVersions.findByScoreId(s1, PageRequest.of(0, 10)).getContent();
+    assertThat(s1Versions).hasSize(2);
     assertThat(s1Versions.stream().filter(ScoreVersion::isActive).map(ScoreVersion::getId))
         .containsExactly(vd);
     assertThat(scoreVersions.findById(va).orElseThrow().getVersionStatus())
@@ -144,10 +153,13 @@ class PublishDiscardIT extends IntegrationTestBase {
     assertThat(vdJobs).hasSize(1);
     assertThat(vdJobs.get(0).getJobType()).isEqualTo(JobType.ACCOMPANIMENT);
 
-    // 2. Publish VO with stale baseVersionId -> 409 STALE_BASE_VERSION; VO stays DRAFT, V4B stays
+    // 2. Save VO with stale baseVersionId -> 409 STALE_BASE_VERSION; VO stays DRAFT, V4B stays
     // ACTIVE.
     mvc.perform(
-            post("/api/v1/score-versions/" + vo + "/publish").with(bearer(leader.accessToken())))
+            post("/api/v1/score-versions/" + vo + "/save-edits")
+                .with(bearer(leader.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"baseVersionStatus\":\"DRAFT\"}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("STALE_BASE_VERSION"))
         .andExpect(jsonPath("$.type").value("https://orci.app/problems/stale-base-version"));
@@ -198,13 +210,15 @@ class PublishDiscardIT extends IntegrationTestBase {
     assertThat(vxAfter.getCreatedBy()).isEqualTo(formerLeader.userId());
   }
 
-  private MockHttpServletResponse performPublishAfterLatch(
+  private MockHttpServletResponse performSaveAfterLatch(
       Account caller, UUID versionId, CountDownLatch ready, CountDownLatch go) throws Exception {
     ready.countDown();
     go.await(5, TimeUnit.SECONDS);
     return mvc.perform(
-            post("/api/v1/score-versions/" + versionId + "/publish")
-                .with(bearer(caller.accessToken())))
+            post("/api/v1/score-versions/" + versionId + "/save-edits")
+                .with(bearer(caller.accessToken()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(ScoreVersionTestHelper.sharedMemoEdit())))
         .andReturn()
         .getResponse();
   }

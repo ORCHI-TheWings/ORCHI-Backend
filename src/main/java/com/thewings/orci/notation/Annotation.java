@@ -16,10 +16,10 @@ import org.hibernate.type.SqlTypes;
 /**
  * Visual annotation on a score version.
  *
- * <p>{@code SHARED} annotations are written by the draft author on a draft; {@code PRIVATE} ones by
- * anyone on the active version, visible only to their author. {@code detached} marks a private
- * annotation carried over on publish without a matching measure. {@code sourcePosition} and {@code
- * contentPayload} are JSON object text stored as {@code jsonb}.
+ * <p>{@code SHARED} annotations are added and deleted by managers when they save score edits;
+ * {@code PRIVATE} ones are written by anyone on the active version, visible only to their author.
+ * {@code detached} marks a private annotation carried over on publish without a matching measure.
+ * {@code sourcePosition} and {@code contentPayload} are JSON object text stored as {@code jsonb}.
  */
 @Entity
 @Table(name = "annotation")
@@ -161,9 +161,9 @@ public class Annotation extends UuidEntity {
   }
 
   /**
-   * Creates a new copy of this annotation carried over to {@code targetVersionId} on publish.
+   * Creates a new copy of this annotation carried over to {@code targetVersionId}.
    *
-   * @param targetVersionId newly active version
+   * @param targetVersionId version that replaces this annotation's version
    * @param targetMeasureId matched measure in {@code targetVersionId}, or {@code null}
    * @param detached {@code true} when no matching measure existed in {@code targetVersionId}
    * @return a new annotation belonging to {@code targetVersionId}

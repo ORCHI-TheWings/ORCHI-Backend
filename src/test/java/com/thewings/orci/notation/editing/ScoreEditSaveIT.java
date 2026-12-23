@@ -150,6 +150,9 @@ class ScoreEditSaveIT extends IntegrationTestBase {
     List<JsonNode> added = userAdded(newElements);
     assertThat(added).hasSize(1);
     assertThat(added.get(0).get("measureId")).isEqualTo(newM2Id);
+    String addedKey = added.get(0).get("stableKey").asString();
+    assertThat(addedKey).startsWith("usr-");
+    assertThat(UUID.fromString(addedKey.substring("usr-".length())).version()).isEqualTo(7);
     assertThat(added.get(0).get("elementType").asString()).isEqualTo("SYMBOL");
     assertThat(added.get(0).get("valuePayload").get("symbol").asString()).isEqualTo("p");
 
@@ -393,6 +396,60 @@ class ScoreEditSaveIT extends IntegrationTestBase {
     assertThat(p.get("detached").asBoolean()).isFalse();
 
     assertThat(annotationsOf(conductor, v3)).isEqualTo(v3Before);
+  }
+
+  /**
+   * Correcting an element changes only the fields sent: a user-added symbol keeps {@code
+   * USER_ADDED}, any other element becomes {@code CORRECTED} and leaves the uncertain count.
+   */
+  @Test
+  void correctionChangesSentFieldsAndUncertainCount() throws Exception {
+    Seeded d1 = recognizedDraft("S");
+    JsonNode draft = read(leader, "/api/v1/score-versions/" + d1.versionId());
+    assertThat(draft.get("readiness").asString()).isEqualTo("NEEDS_REVIEW");
+    assertThat(draft.get("uncertainElementCount").asInt()).isEqualTo(1);
+
+    JsonNode first = saved(leader, d1.versionId(), addSymbol("DRAFT", d1.m1(), "p"));
+    assertThat(first.get("readiness").asString()).isEqualTo("NEEDS_REVIEW");
+    assertThat(first.get("uncertainElementCount").asInt()).isEqualTo(1);
+
+    JsonNode addedSymbol = userAdded(elementsOf(leader, d1.versionId())).get(0);
+    JsonNode second =
+        saved(
+            leader,
+            d1.versionId(),
+            Map.of(
+                "baseVersionStatus",
+                "ACTIVE",
+                "musicElements",
+                Map.of(
+                    "update",
+                    List.of(
+                        Map.of(
+                            "elementId",
+                            addedSymbol.get("elementId").asString(),
+                            "valuePayload",
+                            Map.of("symbol", "mf"),
+                            "beatOffset",
+                            2.0,
+                            "duration",
+                            0.5),
+                        Map.of("elementId", d1.e2(), "beatOffset", 0.25)))));
+    assertThat(second.get("readiness").asString()).isEqualTo("READY");
+    assertThat(second.get("uncertainElementCount").asInt()).isZero();
+
+    JsonNode corrected = elementsOf(leader, versionId(second));
+    JsonNode symbol = byStableKey(corrected, addedSymbol.get("stableKey").asString());
+    assertThat(symbol.get("recognitionStatus").asString()).isEqualTo("USER_ADDED");
+    assertThat(symbol.get("valuePayload").get("symbol").asString()).isEqualTo("mf");
+    assertThat(symbol.get("beatOffset").asDouble()).isEqualTo(2.0);
+    assertThat(symbol.get("duration").asDouble()).isEqualTo(0.5);
+    assertThat(symbol.get("sourcePosition")).isEqualTo(addedSymbol.get("sourcePosition"));
+    JsonNode e2 = byStableKey(corrected, "e2");
+    assertThat(e2.get("recognitionStatus").asString()).isEqualTo("CORRECTED");
+    assertThat(e2.get("beatOffset").asDouble()).isEqualTo(0.25);
+    assertThat(e2.get("duration").asDouble()).isEqualTo(1.0);
+    assertThat(e2.get("valuePayload").get("pitch").asString()).isEqualTo("D4");
   }
 
   /**

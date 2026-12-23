@@ -19,7 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Annotation operations ({@code /score-versions/{versionId}/annotations} and {@code
- * /annotations/{annotationId}}).
+ * /annotations/{annotationId}}). Writes cover {@code PRIVATE} annotations only; {@code SHARED} ones
+ * change through saving score edits.
  *
  * <p>Every write acquires {@link ScoreLock} before reading mutable version or annotation state so
  * that publishing cannot race with {@code PRIVATE} annotation writes on the previously active
@@ -63,15 +64,12 @@ public class AnnotationService {
   }
 
   /**
-   * Creates an annotation on {@code versionId}: {@code SHARED} requires {@code AUTHOR(v)} on a
-   * {@code DRAFT} version; {@code PRIVATE} requires {@code VERSION_VIEWER(v)} on an {@code ACTIVE}
-   * version.
+   * Creates a {@code PRIVATE} annotation on the {@code ACTIVE} version {@code versionId} ({@code
+   * VERSION_VIEWER(v)}).
    *
-   * @throws DomainException {@code 404} when the version is outside the caller's view; {@code 403}
-   *     when creating a {@code SHARED} annotation without being the version's author; {@code 409
-   *     NOT_DRAFT} or {@code 409 NOT_ACTIVE} when the version status does not match {@code
-   *     visibility}; {@code 400 INVALID_REFERENCE} when {@code measureId} does not belong to {@code
-   *     versionId}
+   * @throws DomainException {@code 404} when the version is outside the caller's view; {@code 409
+   *     NOT_ACTIVE} when the version is not {@code ACTIVE}; {@code 400 INVALID_REFERENCE} when
+   *     {@code measureId} does not belong to {@code versionId}
    */
   @Transactional
   public AnnotationResponse createAnnotation(
@@ -82,18 +80,10 @@ public class AnnotationService {
             .findById(version.getScoreId())
             .orElseThrow(() -> new DomainException(HttpProblem.NOT_FOUND));
 
-    if (request.visibility() == AnnotationVisibility.SHARED) {
-      scoreAccess.requireAuthor(callerId, version, score);
-      if (!version.isDraft()) {
-        throw new DomainException(ApiErrorCode.NOT_DRAFT);
-      }
-    } else {
-      scoreAccess.requireVersionViewer(callerId, version, score);
-      if (!version.isActive()) {
-        throw new DomainException(ApiErrorCode.NOT_ACTIVE);
-      }
+    scoreAccess.requireVersionViewer(callerId, version, score);
+    if (!version.isActive()) {
+      throw new DomainException(ApiErrorCode.NOT_ACTIVE);
     }
-
     requireMeasureInVersion(request.measureId(), versionId);
 
     Annotation created =
@@ -104,7 +94,7 @@ public class AnnotationService {
             jsonPayloads.write(request.sourcePosition()),
             request.annotationType(),
             jsonPayloads.write(request.contentPayload()),
-            request.visibility());
+            AnnotationVisibility.PRIVATE);
     annotations.saveAndFlush(created);
     return AnnotationResponse.of(created, jsonPayloads);
   }
@@ -128,15 +118,14 @@ public class AnnotationService {
   }
 
   /**
-   * Updates editable fields of {@code annotationId} ({@code AUTHOR(a)}). {@code SHARED} annotations
-   * are editable only on {@code DRAFT} versions ({@code 409 NOT_DRAFT}); {@code PRIVATE}
-   * annotations only on {@code ACTIVE} versions ({@code 409 NOT_ACTIVE}).
+   * Updates editable fields of the {@code PRIVATE} annotation {@code annotationId} ({@code
+   * AUTHOR(a)}) on an {@code ACTIVE} version.
    *
    * @throws IllegalArgumentException when {@code detached} is {@code true} (HTTP requests are
    *     rejected with {@code 400} by bean validation before reaching this method)
-   * @throws DomainException {@code 404} when not visible; {@code 403} when not the author; {@code
-   *     409 NOT_DRAFT} or {@code 409 NOT_ACTIVE} on wrong version status; {@code 400
-   *     INVALID_REFERENCE} when {@code measureId} does not belong to the annotation's version
+   * @throws DomainException {@code 404} when not visible; {@code 403} when {@code SHARED}; {@code
+   *     409 NOT_ACTIVE} when the version is not {@code ACTIVE}; {@code 400 INVALID_REFERENCE} when
+   *     {@code measureId} does not belong to the annotation's version
    */
   @Transactional
   public AnnotationResponse updateAnnotation(
@@ -178,9 +167,11 @@ public class AnnotationService {
   }
 
   /**
-   * Deletes {@code annotationId} ({@code AUTHOR(a)}). {@code SHARED} annotations can be deleted
-   * only on {@code DRAFT} versions ({@code 409 NOT_DRAFT}); {@code PRIVATE} annotations only on
-   * {@code ACTIVE} versions ({@code 409 NOT_ACTIVE}).
+   * Deletes the {@code PRIVATE} annotation {@code annotationId} ({@code AUTHOR(a)}) from an {@code
+   * ACTIVE} version.
+   *
+   * @throws DomainException {@code 404} when not visible; {@code 403} when {@code SHARED}; {@code
+   *     409 NOT_ACTIVE} when the version is not {@code ACTIVE}
    */
   @Transactional
   public void deleteAnnotation(UUID callerId, UUID annotationId) {
@@ -210,13 +201,10 @@ public class AnnotationService {
     if (annotation.isPrivate() && !annotation.isAuthoredBy(callerId)) {
       throw new DomainException(HttpProblem.NOT_FOUND);
     }
-    if (!annotation.isAuthoredBy(callerId)) {
+    if (annotation.isShared()) {
       throw new DomainException(HttpProblem.FORBIDDEN);
     }
-    if (annotation.isShared() && !version.isDraft()) {
-      throw new DomainException(ApiErrorCode.NOT_DRAFT);
-    }
-    if (annotation.isPrivate() && !version.isActive()) {
+    if (!version.isActive()) {
       throw new DomainException(ApiErrorCode.NOT_ACTIVE);
     }
   }

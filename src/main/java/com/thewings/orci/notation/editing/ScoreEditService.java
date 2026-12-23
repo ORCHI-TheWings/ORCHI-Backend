@@ -28,7 +28,6 @@ import com.thewings.orci.score.ScoreVersionReadiness;
 import com.thewings.orci.score.ScoreVersionRepository;
 import com.thewings.orci.score.VersionStatus;
 import com.thewings.orci.score.access.ScoreAccess;
-import com.thewings.orci.score.version.ScoreVersionCreateRequest;
 import com.thewings.orci.score.version.ScoreVersionResponse;
 import com.thewings.orci.score.version.ScoreVersionService;
 import java.util.ArrayList;
@@ -212,13 +211,7 @@ public class ScoreEditService {
    */
   private EditedRows derive(
       UUID callerId, ScoreVersion version, String changeSummary, EditedRows base) {
-    UUID derivedId =
-        versionService
-            .createScoreVersion(
-                callerId,
-                version.getScoreId(),
-                new ScoreVersionCreateRequest(version.getId(), changeSummary))
-            .versionId();
+    UUID derivedId = versionService.deriveScoreVersion(callerId, version.getId(), changeSummary);
 
     Map<CopyKey, Measure> copiedMeasures = HashMap.newHashMap(base.measures().size());
     for (Measure copy : measures.findByVersionIdOrderByPlayOrderAscScorePartIdAscIdAsc(derivedId)) {

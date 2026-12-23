@@ -9,8 +9,8 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
- * Copies measures and musical elements from a base version into a newly derived draft version,
- * running inside the derivation transaction while the owning score is locked.
+ * Copies measures and musical elements from a base version into the version derived from it to hold
+ * saved edits, running inside the saving transaction while the owning score is locked.
  */
 @Component
 public class NotationVersionLifecycleHook implements VersionLifecycleHook {
