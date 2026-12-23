@@ -258,7 +258,7 @@ src/main/java/com/thewings/orci/
 └── ops/       RetentionProperties, OpsProperties, OpsConfig, OpsScheduler,
                PgAdvisoryLock, StaleSessionCleanupJob, RetentionCleanupJob
 src/main/resources/application.yml       설정
-src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql, V15_1__part_group_kind.sql)
+src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql, V15_1__part_group_kind.sql, V16_1__drop_score_song_title.sql)
 src/test/java/com/thewings/orci/
 ├── support/       IntegrationTestBase, Auth/Org/Score/Job/Storage/Recognition/Accompaniment/Practice/NotationJson/Queue 픽스처
 ├── schema/        스키마·시작 검사 (AT-01~AT-05)
