@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
@@ -21,9 +23,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-68: all 76 operations exposed under {@code /api/v1} match the specification snapshot {@code
- * src/test/resources/contract/openapi.yaml} exactly by method, path and {@code operationId} (no
- * missing and no extra operations).
+ * The document served at {@code /v3/api-docs} matches the specification snapshot {@code
+ * src/test/resources/contract/openapi.yaml}: all 76 operations under {@code /api/v1} by method,
+ * path and {@code operationId} (no missing and no extra operations), and the schemas changed by
+ * specification v1.3 by property name.
  */
 class OpenApiContractTest extends IntegrationTestBase {
 
@@ -31,6 +34,24 @@ class OpenApiContractTest extends IntegrationTestBase {
   private static final String PREFIX = "/api/v1";
   private static final Set<String> HTTP_METHODS =
       Set.of("get", "put", "post", "delete", "patch", "head", "options", "trace");
+
+  /** Schemas that specification v1.3 added or changed. */
+  private static final List<String> CHANGED_SCHEMAS =
+      List.of(
+          "PartGroup",
+          "PartGroupCreateRequest",
+          "ScoreVersionCreateRequest",
+          "ScoreEditSaveRequest",
+          "MeasureEdit",
+          "MusicElementEdits",
+          "MusicElementAddition",
+          "MusicElementCorrection",
+          "AnnotationEdits",
+          "SharedAnnotationAddition",
+          "PracticeSession",
+          "PracticeResultSummary",
+          "JudgmentCounts",
+          "RangeDisplayNumbers");
 
   @Autowired MockMvc mvc;
 
@@ -50,14 +71,33 @@ class OpenApiContractTest extends IntegrationTestBase {
     assertThat(new HashSet<>(exposed)).containsExactlyInAnyOrderElementsOf(snapshot);
   }
 
-  private static Set<Operation> snapshotOperations() throws IOException {
-    Map<String, Object> document;
-    try (InputStream in = OpenApiContractTest.class.getResourceAsStream(SNAPSHOT)) {
-      assertThat(in).as("snapshot %s", SNAPSHOT).isNotNull();
-      document = new Yaml().load(in);
+  @Test
+  void changedSchemasMatchSnapshot() throws Exception {
+    Map<String, Object> snapshot =
+        asMap(asMap(snapshotDocument().get("components")).get("schemas"));
+    JsonNode exposed = exposedDocument().get("components").get("schemas");
+
+    Map<String, Set<String>> expected = new TreeMap<>();
+    Map<String, Set<String>> actual = new TreeMap<>();
+    for (String schema : CHANGED_SCHEMAS) {
+      assertThat(snapshot).containsKey(schema);
+      expected.put(
+          schema, new TreeSet<>(asMap(asMap(snapshot.get(schema)).get("properties")).keySet()));
+      Set<String> properties = new TreeSet<>();
+      exposed
+          .path(schema)
+          .path("properties")
+          .properties()
+          .forEach(property -> properties.add(property.getKey()));
+      actual.put(schema, properties);
     }
+
+    assertThat(actual).isEqualTo(expected);
+  }
+
+  private static Set<Operation> snapshotOperations() throws IOException {
     Set<Operation> operations = new HashSet<>();
-    asMap(document.get("paths"))
+    asMap(snapshotDocument().get("paths"))
         .forEach(
             (path, item) ->
                 asMap(item)
@@ -74,13 +114,15 @@ class OpenApiContractTest extends IntegrationTestBase {
     return operations;
   }
 
+  private static Map<String, Object> snapshotDocument() throws IOException {
+    try (InputStream in = OpenApiContractTest.class.getResourceAsStream(SNAPSHOT)) {
+      assertThat(in).as("snapshot %s", SNAPSHOT).isNotNull();
+      return new Yaml().load(in);
+    }
+  }
+
   private List<Operation> exposedOperations() throws Exception {
-    String body =
-        mvc.perform(get("/v3/api-docs"))
-            .andReturn()
-            .getResponse()
-            .getContentAsString(StandardCharsets.UTF_8);
-    JsonNode paths = objectMapper.readTree(body).get("paths");
+    JsonNode paths = exposedDocument().get("paths");
     List<Operation> operations = new ArrayList<>();
     for (Map.Entry<String, JsonNode> path : paths.properties()) {
       if (!path.getKey().startsWith(PREFIX + "/")) {
@@ -97,6 +139,15 @@ class OpenApiContractTest extends IntegrationTestBase {
       }
     }
     return operations;
+  }
+
+  private JsonNode exposedDocument() throws Exception {
+    String body =
+        mvc.perform(get("/v3/api-docs"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+    return objectMapper.readTree(body);
   }
 
   @SuppressWarnings("unchecked")
