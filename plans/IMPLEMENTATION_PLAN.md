@@ -59,8 +59,8 @@
 
 | # | 작업 | 브랜치 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| I1 | 연습 통계의 `from`이 가입일보다 앞이어도 허용 (이슈 #44의 2안) | `fix/practice-stats-from` | [x] | [ ] | [ ] | [ ] | — |
-| I2 | 악보의 `songTitle`을 없애고 제목을 `title` 하나로 정리 (이슈 #40의 A안) | `refactor/drop-song-title` | [x] | [ ] | [ ] | [ ] | — |
+| I1 | 연습 통계의 `from`이 가입일보다 앞이어도 허용 (이슈 #44의 2안) | `fix/practice-stats-from` | [x] | [x] | [x] | [x] | #52 |
+| I2 | 악보의 `songTitle`을 없애고 제목을 `title` 하나로 정리 (이슈 #40의 A안) | `refactor/drop-song-title` | [x] | [x] | [x] | [x] | #53 |
 | I3 | 명세 동기화 v1.4 (I1·I2 명세 반영, 계약 사본 일치) | `chore/docs-v1.4-sync` | [x] | [ ] | [ ] | [ ] | — |
 
 ## 1. 목표
