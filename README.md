@@ -273,7 +273,7 @@ src/test/java/com/thewings/orci/
 ├── infra/         S3·SQS 어댑터 및 인식 왕복 통합 테스트
 ├── ops/           방치 세션 정리·보관 삭제 통합 테스트 및 설정 단위 테스트 (AT-63~AT-67, AT-83)
 └── contract/      OpenApiContractTest (명세 스냅샷의 76개 연산과 v1.3에서 바뀐 스키마 일치 검사)
-src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs a60c4b1, v1.2. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
+src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs 9025a60, v1.3. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
 src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
 
