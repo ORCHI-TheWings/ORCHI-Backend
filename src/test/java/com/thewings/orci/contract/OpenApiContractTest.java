@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * AT-68: all 82 operations exposed under {@code /api/v1} match the specification snapshot {@code
+ * AT-68: all 76 operations exposed under {@code /api/v1} match the specification snapshot {@code
  * src/test/resources/contract/openapi.yaml} exactly by method, path and {@code operationId} (no
  * missing and no extra operations).
  */
@@ -44,7 +44,7 @@ class OpenApiContractTest extends IntegrationTestBase {
     Set<Operation> snapshot = snapshotOperations();
     List<Operation> exposed = exposedOperations();
 
-    assertThat(snapshot).hasSize(82);
+    assertThat(snapshot).hasSize(76);
     assertThat(exposed).doesNotHaveDuplicates();
     assertThat(exposed.stream().map(Operation::operationId)).doesNotHaveDuplicates();
     assertThat(new HashSet<>(exposed)).containsExactlyInAnyOrderElementsOf(snapshot);
