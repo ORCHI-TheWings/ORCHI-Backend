@@ -240,9 +240,10 @@ public class PracticeSessionService {
    * Aggregates credited practice seconds over {@code [from, to]} in {@code User.timezone},
    * attributing each session entirely to the local date of its {@code startedAt} ({@code SELF}).
    *
-   * <p>Rejects requests with {@code 400} and {@code errors[]} when {@code from > to}, {@code from}
-   * precedes the user's sign-up date in {@code User.timezone}, {@code to} is after today in {@code
-   * User.timezone}, or {@code [from, to]} exceeds {@value #MAX_STATS_RANGE_DAYS} inclusive days.
+   * <p>The range may start before the user signed up. Rejects requests with {@code 400} and {@code
+   * errors[]} when {@code from > to}, {@code from} has a negative year, {@code to} is after today
+   * in {@code User.timezone}, or {@code [from, to]} exceeds {@value #MAX_STATS_RANGE_DAYS}
+   * inclusive days.
    */
   @Transactional(readOnly = true)
   public PracticeStatsResponse getPracticeStats(
@@ -251,9 +252,7 @@ public class PracticeSessionService {
     User user =
         users.findById(userId).orElseThrow(() -> new DomainException(HttpProblem.NOT_FOUND));
     ZoneId zone = ZoneId.of(user.getTimezone());
-    LocalDate signUpDate = user.getStatusChangedAt().atZone(zone).toLocalDate();
-    LocalDate today = clockPolicy.todayIn(zone);
-    validateStatsRange(from, to, signUpDate, today);
+    validateStatsRange(from, to, clockPolicy.todayIn(zone));
 
     Instant rangeStart = from.atStartOfDay(zone).toInstant();
     Instant rangeEndExclusive = to.plusDays(1).atStartOfDay(zone).toInstant();
@@ -404,14 +403,14 @@ public class PracticeSessionService {
     return Optional.ofNullable(report);
   }
 
-  private static void validateStatsRange(
-      LocalDate from, LocalDate to, LocalDate signUpDate, LocalDate today) {
+  private static void validateStatsRange(LocalDate from, LocalDate to, LocalDate today) {
     List<FieldErrorResponse> errors = new ArrayList<>();
     if (from.isAfter(to)) {
       errors.add(new FieldErrorResponse("from", "from must not be after to"));
     }
-    if (from.isBefore(signUpDate)) {
-      errors.add(new FieldErrorResponse("from", "from must not be before user sign-up date"));
+    // Date parsing accepts years like -999999, which PostgreSQL timestamptz cannot represent.
+    if (from.getYear() < 0) {
+      errors.add(new FieldErrorResponse("from", "from must be a date in the form YYYY-MM-DD"));
     }
     if (to.isAfter(today)) {
       errors.add(new FieldErrorResponse("to", "to must not be after today"));
