@@ -44,7 +44,16 @@
 | H4 | L3 refresh 토큰을 보관 기준 시각 뒤에 삭제 | `fix/refresh-token-retention` | [x] | [x] | [x] | [x] | #32 |
 | H5 | C1 인식 중인 초안의 배포 거부(`409 VERSION_NOT_READY`) | `fix/publish-while-recognizing` | [x] | [x] | [x] | [x] | #33 |
 | H6 | C2 인식 결과 파트를 `scorePartId`로 대응 | `feat/recognition-part-mapping` | [x] | [x] | [x] | [x] | #34 |
-| H7 | 명세 동기화 v1.2 (C1·C2 명세 반영) | `chore/docs-v1.2-sync` | [x] | [ ] | [ ] | [ ] | — |
+| H7 | 명세 동기화 v1.2 (C1·C2 명세 반영) | `chore/docs-v1.2-sync` | [x] | [x] | [x] | [x] | #35 |
+
+프론트엔드 요청과 편집 저장(계획 `plan/orci-backend-fe-requests.md`, API 명세 v1.3). 편집을 저장하면 바로 배포하게 바꾸고, 앱이 결과 요약, 연습 범위, 그룹 종류를 추가 조회 없이 보여 줄 수 있게 한다. F1–F3은 병합 순서가 상관없고, 병합은 사람이 승인한 뒤 한다. 체크 규칙은 위와 같다.
+
+| # | 작업 | 브랜치 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| F1 | 편집 저장(`save-edits`)으로 저장과 배포를 한 번에, 초안 편집 연산 7개 제거 | `feat/save-edits` | [x] | [x] | [x] | [x] | #48 |
+| F2 | 그룹 종류 `PartGroup.kind`와 개인 그룹의 1인 유지 | `feat/part-group-kind` | [x] | [x] | [x] | [x] | #49 |
+| F3 | 세션 응답의 결과 요약과 연습 범위 표시 번호 | `feat/practice-session-summary` | [x] | [x] | [x] | [x] | #50 |
+| F4 | 명세 동기화 v1.3 (F1–F3 명세 반영, 계약 사본 일치) | `chore/docs-v1.3-sync` | [x] | [ ] | [ ] | [ ] | — |
 
 ## 1. 목표
 
@@ -194,7 +203,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | --- | --- |
 | SG1 | API에 드러나지 않는 기술 컬럼을 둔다: 상태가 바뀐 시각(14일 계산용), 요청 지문(멱등 판정용) |
 | SG2 | 오류 코드 4개 추가: `EMAIL_ALREADY_REGISTERED`(409), `INVALID_REFRESH_TOKEN`(401), `UPLOAD_LIMIT_EXCEEDED`(400), `ALREADY_MEMBER`(409) |
-| SG3 | 파생은 명세대로 마디·요소·파일 행만 복사한다. 공유 필기는 복사하지 않는다 |
+| SG3 | 해결됨(F1, API 명세 v1.3 E-24): 편집 저장이 지우지 않은 공유 필기를 새 버전으로 옮긴다. 파생 단계 자체는 마디·요소·파일 행만 복사한다 |
 | SG4 | 파일이 없는 초안의 준비 상태는 `READ_ONLY` |
 | SG5 | 연습 세션은 `READY` 버전에서만 시작한다 |
 | SG6 | 파생은 기준 버전의 준비 상태를 검사하지 않는다 |
@@ -210,11 +219,11 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 | SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
-| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다(이후 v1.2, ORCI-Docs PR #10) |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 이 연산이 더해져 v1.1(ORCI-Docs PR #8)과 v1.2(PR #10)의 연산은 82개였다. v1.3(PR #15)에서 초안 편집 연산 7개가 없어지고 편집 저장이 더해져 지금은 76개다. 계약 사본은 서브모듈의 `openapi.yaml`과 같다 |
 
 ## 9. 알아 둘 위험
 
-- 명세대로 하면 지휘자의 공유 필기가 다음 버전에서 사라진다(SG3). 인식 중인 버전에서 파생하면 마디가 없는 초안이 생긴다(SG6). 문서 저장소에 질문으로 올릴 내용이다.
+- 지휘자의 공유 필기가 다음 버전에서 사라지던 문제(SG3)는 편집 저장으로 해결했다. 인식 중인 버전에서 파생하면 마디가 없는 초안이 생긴다(SG6). 문서 저장소에 질문으로 올릴 내용이다.
 - 작성자가 악단을 떠난 초안은 명세의 권한 규칙으로는 아무도 폐기하지 못할 수 있다. 그 악보는 새 초안을 만들 수 없게 된다. 명세대로 `403`으로 구현하고 질문으로 올린다.
 - MinIO 공식 이미지(`minio/minio`)는 2026-12-14에 받아지지 않았다. Testcontainers 문서가 쓰는 호환 이미지 `pgsty/silo:RELEASE.2026-09-16T00-00-00Z`로 고정한다. 코드는 S3 API만 쓰므로 다른 S3 호환 서버나 AWS S3로는 설정과 compose만 바꿔 옮긴다.
 - presigned URL은 앱이 닿을 수 있는 주소로 서명해야 한다. 배포할 때 저장소의 외부 주소 설정을 빠뜨리면 업로드가 실패한다.

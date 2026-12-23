@@ -1,6 +1,6 @@
 # ORCI Backend
 
-합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.2(`docs/architecture/orci-service-design/api-spec.md`)의 82개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
+합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.3(`docs/architecture/orci-service-design/api-spec.md`)의 76개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
 
 ## 기술 스택
 
@@ -62,20 +62,20 @@ curl -s localhost:8080/actuator/health    # "status":"UP"
 
 Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainers가 Docker를 찾도록 `DOCKER_HOST`를 지정합니다. 예: `export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock`.
 
-테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키와 저장소 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선하며, 통합 테스트는 MinIO 컨테이너 자격 증명으로 덮어씁니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL·MinIO 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증, 버킷 자동 생성), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
+테스트에는 환경 변수가 필요 없습니다. 테스트 전용 설정 `src/test/resources/config/application.yml`이 테스트용 JWT 키와 저장소 키를 줍니다(Spring Boot는 `classpath:/config/application.yml`을 메인 `application.yml`에 더해 읽고 이쪽을 우선하며, 통합 테스트는 MinIO 컨테이너 자격 증명으로 덮어씁니다). 통합 테스트는 `src/test/java/com/thewings/orci/support/IntegrationTestBase`를 상속합니다. 앱 전체를 PostgreSQL·MinIO 컨테이너 위에 띄우고(Flyway 적용, Hibernate 검증, 버킷 자동 생성), MockMvc와 고정 `Clock`(`2026-11-05T09:00:00Z`)을 줍니다. 계정과 토큰이 필요하면 `support/AuthFixtures`로 공개 API를 거쳐 만듭니다(모든 테스트가 DB 하나를 같이 쓰므로 이메일은 `uniqueEmail`로 만듭니다). `architecture/ArchitectureTest`는 패키지 의존 방향을, `contract/OpenApiContractTest`는 앱의 `/api/v1` 연산(메서드·경로·`operationId`)과 v1.3에서 바뀐 스키마의 속성 이름이 명세 사본 `src/test/resources/contract/openapi.yaml`과 맞는지 검사합니다.
 
 ## 엔드포인트
 
-경로는 모두 `/api/v1`로 시작합니다. 요청·응답 형식과 권한은 명세(`docs/architecture/orci-service-design/openapi.yaml`, 스냅샷 `src/test/resources/contract/openapi.yaml`)가 기준이고, 컨트롤러 메서드 이름이 명세의 `operationId`입니다. 실행 중인 서버의 `/v3/api-docs`·`/swagger-ui.html`에서 전체 82개 연산과 스키마를 확인할 수 있습니다.
+경로는 모두 `/api/v1`로 시작합니다. 요청·응답 형식과 권한은 명세(`docs/architecture/orci-service-design/openapi.yaml`, 스냅샷 `src/test/resources/contract/openapi.yaml`)가 기준이고, 컨트롤러 메서드 이름이 명세의 `operationId`입니다. 실행 중인 서버의 `/v3/api-docs`·`/swagger-ui.html`에서 전체 76개 연산과 스키마를 확인할 수 있습니다.
 
 | 영역 | 주요 경로 | 설명 |
 | --- | --- | --- |
 | 인증 · 계정 | `/api/v1/auth/*`, `/api/v1/users/**` | 로그인, 토큰 갱신·로그아웃, 회원 가입·조회·수정·비밀번호 변경·탈퇴 |
-| 조직 · 공지 | `/api/v1/part-groups/**`, `/api/v1/memberships/**`, `/api/v1/announcements/**` | 악단·하위 그룹 트리, 구성원 추가·이동·제외·탈퇴·LEADER 지정, 그룹 삭제, 공지 조회·작성·삭제 |
-| 악보 · 파트 · 버전 · 파일 | `/api/v1/instruments`, `/api/v1/scores/**`, `/api/v1/score-parts/**`, `/api/v1/score-versions/**`, `/api/v1/score-files/**` | 악기 목록, 악보·파트 CRUD, 초안 생성·파생·배포·폐기, presigned URL 업로드·파일 등록·다운로드 |
-| 마디 · 요소 · 필기 · 반주 | `/api/v1/measures/**`, `/api/v1/music-elements/**`, `/api/v1/annotations/**`, `/api/v1/accompaniment-parts/**` | 인식된 마디·요소 조회·제외·정정·기호 추가/삭제, `SHARED`/`PRIVATE` 필기, 반주 파트 조회 |
+| 조직 · 공지 | `/api/v1/part-groups/**`, `/api/v1/memberships/**`, `/api/v1/announcements/**` | 악단·하위 그룹 트리와 개인 그룹(`kind`), 구성원 추가·이동·제외·탈퇴·LEADER 지정, 그룹 삭제, 공지 조회·작성·삭제 |
+| 악보 · 파트 · 버전 · 파일 | `/api/v1/instruments`, `/api/v1/scores/**`, `/api/v1/score-parts/**`, `/api/v1/score-versions/**`, `/api/v1/score-files/**` | 악기 목록, 악보·파트 CRUD, 첫 버전 생성·폐기, 편집 저장(`save-edits`: 마디 제외, 기호 추가·정정·삭제, 공유 필기를 한 번에 저장하고 바로 배포), presigned URL 업로드·파일 등록·다운로드 |
+| 마디 · 요소 · 필기 · 반주 | `/api/v1/measures/**`, `/api/v1/music-elements/**`, `/api/v1/annotations/**`, `/api/v1/accompaniment-parts/**` | 인식된 마디·요소 조회, 필기 조회와 개인(`PRIVATE`) 필기 쓰기, 반주 파트 조회 |
 | 비동기 작업 | `/api/v1/score-versions/{versionId}/processing-jobs`, `/api/v1/processing-jobs/{jobId}` | 인식·반주·PDF 내보내기 작업 조회, `PDF_EXPORT` 요청·재사용·다운로드 URL |
-| 연습 · 결과 · 통계 | `/api/v1/users/{userId}/practice-sessions`, `/api/v1/practice-sessions/**`, `/api/v1/practice-runs/**`, `/api/v1/users/{userId}/practice-stats/**` | 세션 시작·종료·삭제, 회차·피드백 저장, 리포트, 일일·전체 기간 연습시간 통계 |
+| 연습 · 결과 · 통계 | `/api/v1/users/{userId}/practice-sessions`, `/api/v1/practice-sessions/**`, `/api/v1/practice-runs/**`, `/api/v1/users/{userId}/practice-stats/**` | 세션 시작·종료·삭제, 회차·피드백 저장, 리포트, 세션마다 결과 요약과 연습 범위 표시 번호, 일일·전체 기간 연습시간 통계 |
 | 문서 · 헬스 | `/v3/api-docs/**`, `/swagger-ui/**`, `/swagger-ui.html`, `/actuator/health` | 공개 OpenAPI 문서 및 상태 확인 |
 
 - 토큰 쌍은 `{accessToken, accessTokenExpiresAt, refreshToken}`입니다. 보호된 요청은 `Authorization: Bearer <accessToken>`을 보냅니다. 토큰이 없거나 틀리거나 만료되면 `401`, 탈퇴한 계정의 토큰이면 `401` + `code: ACCOUNT_WITHDRAWN`입니다.
@@ -248,7 +248,8 @@ src/main/java/com/thewings/orci/
 │              access(ScoreAccess), version, file, job(ProcessingJobController), ai(RecognitionInputSource),
 │              spi(NotationStats·PracticeHistoryLookup·VersionLifecycleHook), retention(ScorePurgeStep)
 ├── notation/  Measure, MusicElement, Annotation, AccompanimentPart,
-│              annotation, accompaniment, recognition(RecognitionResultHandler), retention(NotationPurgeStep)
+│              editing(ScoreEditService), annotation, accompaniment, recognition(RecognitionResultHandler),
+│              retention(NotationPurgeStep)
 ├── practice/  PracticeSession, PracticeRun, ComprehensiveFeedback, PracticeReport,
 │              PracticeProperties, PracticeSessionService, retention(PracticePurgeStep)
 ├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler,
@@ -257,7 +258,7 @@ src/main/java/com/thewings/orci/
 └── ops/       RetentionProperties, OpsProperties, OpsConfig, OpsScheduler,
                PgAdvisoryLock, StaleSessionCleanupJob, RetentionCleanupJob
 src/main/resources/application.yml       설정
-src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql)
+src/main/resources/db/migration/         Flyway 마이그레이션 (V1__baseline.sql, V6_1__job_outbox.sql, V15_1__part_group_kind.sql)
 src/test/java/com/thewings/orci/
 ├── support/       IntegrationTestBase, Auth/Org/Score/Job/Storage/Recognition/Accompaniment/Practice/NotationJson/Queue 픽스처
 ├── schema/        스키마·시작 검사 (AT-01~AT-05)
@@ -271,8 +272,8 @@ src/test/java/com/thewings/orci/
 ├── jobs/          작업 상태 전이·outbox·감시 테스트
 ├── infra/         S3·SQS 어댑터 및 인식 왕복 통합 테스트
 ├── ops/           방치 세션 정리·보관 삭제 통합 테스트 및 설정 단위 테스트 (AT-63~AT-67, AT-83)
-└── contract/      OpenApiContractTest (명세 스냅샷 82개 연산 일치 검사, AT-68)
-src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs a60c4b1, v1.2. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
+└── contract/      OpenApiContractTest (명세 스냅샷의 76개 연산과 v1.3에서 바뀐 스키마 일치 검사)
+src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs 9025a60, v1.3. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
 src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
 
