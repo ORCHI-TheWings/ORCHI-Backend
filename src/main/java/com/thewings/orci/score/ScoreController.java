@@ -78,7 +78,7 @@ public class ScoreController {
     return scoreService.getScore(caller.userId(), scoreId);
   }
 
-  /** {@code updateScore} ({@code MANAGER(소유 그룹)}): changes the title and song title. */
+  /** {@code updateScore} ({@code MANAGER(소유 그룹)}): changes the title. */
   @PatchMapping("/scores/{scoreId}")
   public ScoreResponse updateScore(
       @Parameter(hidden = true) @AuthenticationPrincipal AuthenticatedUser caller,
