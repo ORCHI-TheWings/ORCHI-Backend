@@ -1,6 +1,5 @@
 package com.thewings.orci.practice;
 
-import com.thewings.orci.common.json.JsonPayloads;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.Map;
@@ -21,6 +20,10 @@ import java.util.UUID;
  * @param endedAt end time in UTC, or {@code null} while in progress or aborted without runs
  * @param sessionStatus current session status
  * @param creditedSeconds credited practice duration in seconds
+ * @param resultSummary result derived from the session's report, or {@code null} when there is no
+ *     report or it was stored without a problem measure count
+ * @param rangeDisplayNumbers display numbers of the practice range, or {@code null} when {@code
+ *     rangeSnapshot} does not identify two measures of the session's version and part
  */
 @Schema(name = "PracticeSession")
 public record PracticeSessionResponse(
@@ -35,22 +38,6 @@ public record PracticeSessionResponse(
     Instant startedAt,
     Instant endedAt,
     SessionStatus sessionStatus,
-    long creditedSeconds) {
-
-  /** Maps a persisted {@link PracticeSession} entity to its API response. */
-  public static PracticeSessionResponse of(PracticeSession session, JsonPayloads jsonPayloads) {
-    return new PracticeSessionResponse(
-        session.getId(),
-        session.getUserId(),
-        session.getVersionId(),
-        session.getScorePartId(),
-        jsonPayloads.read(session.getRangeSnapshot()),
-        session.getBpm(),
-        jsonPayloads.read(session.getJudgmentSnapshot()),
-        jsonPayloads.read(session.getAccompanimentSnapshot()),
-        session.getStartedAt(),
-        session.getEndedAt(),
-        session.getSessionStatus(),
-        session.getCreditedSeconds());
-  }
-}
+    long creditedSeconds,
+    PracticeResultSummaryResponse resultSummary,
+    RangeDisplayNumbersResponse rangeDisplayNumbers) {}

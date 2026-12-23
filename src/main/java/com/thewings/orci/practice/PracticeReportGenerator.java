@@ -24,7 +24,9 @@ import org.springframework.stereotype.Component;
  *   <li>{@code coveragePayload}: {@code {schemaVersion: 1, evaluatedMeasureIds,
  *       unevaluatedMeasureIds}}
  *   <li>{@code summaryPayload}: {@code {schemaVersion: 1, byMetricType: {<metricType>:
- *       {<judgmentStatus>: count}}, averageConfidence}}
+ *       {<judgmentStatus>: count}}, averageConfidence, problemMeasureCount}} — {@code
+ *       problemMeasureCount} is the number of the session part's measures having {@code
+ *       OUT_OF_RANGE} or {@code MISSED} feedback; reports stored before it was added lack the key
  *   <li>{@code problemRanges}: {@code {schemaVersion: 1, ranges: [{fromMeasureId, toMeasureId}]}} —
  *       contiguous runs of measures having {@code OUT_OF_RANGE} or {@code MISSED} feedback in
  *       {@code playOrder} order.
@@ -79,7 +81,7 @@ public class PracticeReportGenerator {
 
     List<Measure> orderedScope = buildOrderedScope(partMeasures, evaluatedIds);
     Map<String, Object> coverage = buildCoveragePayload(orderedScope, evaluatedIds);
-    Map<String, Object> summary = buildSummaryPayload(feedbacks);
+    Map<String, Object> summary = buildSummaryPayload(feedbacks, problemIds.size());
     Map<String, Object> problemRanges = buildProblemRanges(orderedScope, problemIds);
 
     return new PracticeReport(
@@ -118,7 +120,8 @@ public class PracticeReportGenerator {
     return payload;
   }
 
-  private Map<String, Object> buildSummaryPayload(List<ComprehensiveFeedback> feedbacks) {
+  private Map<String, Object> buildSummaryPayload(
+      List<ComprehensiveFeedback> feedbacks, int problemMeasureCount) {
     Map<String, Map<String, Long>> byMetricType = new TreeMap<>();
     double confidenceSum = 0.0;
     for (ComprehensiveFeedback feedback : feedbacks) {
@@ -133,6 +136,7 @@ public class PracticeReportGenerator {
     payload.put("schemaVersion", SCHEMA_VERSION);
     payload.put("byMetricType", byMetricType);
     payload.put("averageConfidence", averageConfidence);
+    payload.put("problemMeasureCount", problemMeasureCount);
     return payload;
   }
 
