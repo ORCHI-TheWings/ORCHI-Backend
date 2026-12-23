@@ -78,8 +78,9 @@ public class MembershipService {
    * Adds an active user to the group as a {@code MEMBER} ({@code MANAGER(g)}, {@code
    * addMember(user)}).
    *
-   * @throws DomainException {@code 400 INVALID_REFERENCE} when {@code userId} is not an active
-   *     user; {@code 409 ALREADY_MEMBER} when the user already has an active membership in the tree
+   * @throws DomainException {@code 409 PERSONAL_GROUP} when the group is a personal group; {@code
+   *     400 INVALID_REFERENCE} when {@code userId} is not an active user; {@code 409
+   *     ALREADY_MEMBER} when the user already has an active membership in the tree
    */
   @Transactional
   public MembershipResponse createMembership(
@@ -88,6 +89,9 @@ public class MembershipService {
     Optional<User> user = users.findByIdForShare(request.userId());
     PartGroup group = lock.acquireTreeOf(groupId);
     access.requireManager(callerId, groupId);
+    if (group.getKind() == GroupKind.PERSONAL) {
+      throw new DomainException(ApiErrorCode.PERSONAL_GROUP);
+    }
     UUID userId =
         user.filter(User::isActive)
             .map(User::getId)

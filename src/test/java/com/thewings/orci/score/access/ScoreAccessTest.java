@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import com.thewings.orci.common.error.DomainException;
 import com.thewings.orci.common.error.HttpProblem;
 import com.thewings.orci.common.id.Ids;
+import com.thewings.orci.org.GroupKind;
 import com.thewings.orci.org.GroupStatus;
 import com.thewings.orci.org.Membership;
 import com.thewings.orci.org.MembershipRepository;
@@ -136,7 +137,7 @@ class ScoreAccessTest {
 
   @Test
   void aboveAuthorRequiresStrictAncestorActiveLeaderMembership() {
-    PartGroup root = new PartGroup("R", NOW);
+    PartGroup root = new PartGroup("R", GroupKind.ENSEMBLE, NOW);
     PartGroup part = new PartGroup(root, "P", NOW);
     Score partScore = new Score(part.getId(), "파트보", "교향곡", SourceType.UPLOADED);
     UUID conductor = Ids.next();

@@ -7,6 +7,7 @@ import com.thewings.orci.notation.ElementType;
 import com.thewings.orci.notation.Measure;
 import com.thewings.orci.notation.MusicElement;
 import com.thewings.orci.notation.RecognitionStatus;
+import com.thewings.orci.org.GroupKind;
 import com.thewings.orci.org.PartGroup;
 import com.thewings.orci.score.Score;
 import com.thewings.orci.score.ScorePart;
@@ -76,7 +77,7 @@ class JsonPersistenceIT extends IntegrationTestBase {
   }
 
   private UUID persistMeasure() {
-    PartGroup group = new PartGroup("orchestra", NOW);
+    PartGroup group = new PartGroup("orchestra", GroupKind.ENSEMBLE, NOW);
     entityManager.persist(group);
     Score score = new Score(group.getId(), "title", "song", SourceType.UPLOADED);
     entityManager.persist(score);
