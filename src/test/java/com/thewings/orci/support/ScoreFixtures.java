@@ -30,9 +30,6 @@ import tools.jackson.databind.ObjectMapper;
  */
 public final class ScoreFixtures {
 
-  /** Song title of every score made by {@link #createScore(Account, UUID, String)}. */
-  public static final String SONG_TITLE = "교향곡";
-
   private final MockMvc mvc;
   private final ObjectMapper json;
 
@@ -43,30 +40,17 @@ public final class ScoreFixtures {
   }
 
   /**
-   * Creates an {@code UPLOADED} score with the song title {@link #SONG_TITLE} through {@code POST
-   * /api/v1/part-groups/{groupId}/scores}.
+   * Creates an {@code UPLOADED} score through {@code POST /api/v1/part-groups/{groupId}/scores}.
    *
    * @param manager a LEADER who manages the group
    * @return the score ID
    */
   public UUID createScore(Account manager, UUID groupId, String title) {
-    return createScore(manager, groupId, title, SONG_TITLE, "UPLOADED");
-  }
-
-  /**
-   * Creates a score through {@code POST /api/v1/part-groups/{groupId}/scores}.
-   *
-   * @param manager a LEADER who manages the group
-   * @param sourceType {@code UPLOADED} or {@code PROVIDED}
-   * @return the score ID
-   */
-  public UUID createScore(
-      Account manager, UUID groupId, String title, String songTitle, String sourceType) {
     JsonNode score =
         expect(
             post("/api/v1/part-groups/" + groupId + "/scores"),
             manager,
-            Map.of("title", title, "songTitle", songTitle, "sourceType", sourceType),
+            Map.of("title", title, "sourceType", "UPLOADED"),
             201);
     return UUID.fromString(score.get("scoreId").asString());
   }

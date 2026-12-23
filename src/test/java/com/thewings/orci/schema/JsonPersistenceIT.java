@@ -79,7 +79,7 @@ class JsonPersistenceIT extends IntegrationTestBase {
   private UUID persistMeasure() {
     PartGroup group = new PartGroup("orchestra", GroupKind.ENSEMBLE, NOW);
     entityManager.persist(group);
-    Score score = new Score(group.getId(), "title", "song", SourceType.UPLOADED);
+    Score score = new Score(group.getId(), "title", SourceType.UPLOADED);
     entityManager.persist(score);
     ScorePart part = new ScorePart(score.getId(), null, "1st");
     entityManager.persist(part);

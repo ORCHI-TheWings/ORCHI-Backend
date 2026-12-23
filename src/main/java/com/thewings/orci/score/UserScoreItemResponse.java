@@ -11,18 +11,12 @@ import java.util.UUID;
  * @param scoreId the score
  * @param groupId the owning group
  * @param title score title
- * @param songTitle song title
  * @param sourceType origin of the score
  * @param group the owning group, {@code {groupId, name}}
  */
 @Schema(name = "UserScoreItem")
 public record UserScoreItemResponse(
-    UUID scoreId,
-    UUID groupId,
-    String title,
-    String songTitle,
-    SourceType sourceType,
-    GroupRefResponse group) {
+    UUID scoreId, UUID groupId, String title, SourceType sourceType, GroupRefResponse group) {
 
   /**
    * Returns the item of {@code score}.
@@ -35,7 +29,6 @@ public record UserScoreItemResponse(
         score.getId(),
         score.getGroupId(),
         score.getTitle(),
-        score.getSongTitle(),
         score.getSourceType(),
         GroupRefResponse.of(owner));
   }

@@ -42,7 +42,7 @@ class ScoreAccessTest {
   private static final Instant NOW = Instant.parse("2026-11-05T09:00:00Z");
 
   private final UUID user = Ids.next();
-  private final Score score = new Score(Ids.next(), "1악장", "교향곡", SourceType.UPLOADED);
+  private final Score score = new Score(Ids.next(), "1악장", SourceType.UPLOADED);
   private final OrgAccess orgAccess = mock(OrgAccess.class);
   private final ScoreRepository scores = mock(ScoreRepository.class);
   private final ScoreVersionRepository versions = mock(ScoreVersionRepository.class);
@@ -139,7 +139,7 @@ class ScoreAccessTest {
   void aboveAuthorRequiresStrictAncestorActiveLeaderMembership() {
     PartGroup root = new PartGroup("R", GroupKind.ENSEMBLE, NOW);
     PartGroup part = new PartGroup(root, "P", NOW);
-    Score partScore = new Score(part.getId(), "파트보", "교향곡", SourceType.UPLOADED);
+    Score partScore = new Score(part.getId(), "파트보", SourceType.UPLOADED);
     UUID conductor = Ids.next();
     UUID partLeader = Ids.next();
     UUID formerLeader = Ids.next();

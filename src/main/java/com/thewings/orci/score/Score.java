@@ -27,9 +27,6 @@ public class Score extends UuidEntity {
   @Column(name = "title", nullable = false)
   private String title;
 
-  @Column(name = "song_title", nullable = false)
-  private String songTitle;
-
   @Enumerated(EnumType.STRING)
   @Column(name = "source_type", nullable = false)
   private SourceType sourceType;
@@ -42,14 +39,12 @@ public class Score extends UuidEntity {
    *
    * @param groupId owning group
    * @param title score title
-   * @param songTitle song title
    * @param sourceType origin of the score
    */
-  public Score(UUID groupId, String title, String songTitle, SourceType sourceType) {
+  public Score(UUID groupId, String title, SourceType sourceType) {
     super(Ids.next());
     this.groupId = Objects.requireNonNull(groupId, "groupId");
     this.title = Objects.requireNonNull(title, "title");
-    this.songTitle = Objects.requireNonNull(songTitle, "songTitle");
     this.sourceType = Objects.requireNonNull(sourceType, "sourceType");
   }
 
@@ -61,10 +56,6 @@ public class Score extends UuidEntity {
     return title;
   }
 
-  public String getSongTitle() {
-    return songTitle;
-  }
-
   public SourceType getSourceType() {
     return sourceType;
   }
@@ -72,10 +63,5 @@ public class Score extends UuidEntity {
   /** Replaces the title. */
   public void rename(String title) {
     this.title = Objects.requireNonNull(title, "title");
-  }
-
-  /** Replaces the song title. */
-  public void changeSongTitle(String songTitle) {
-    this.songTitle = Objects.requireNonNull(songTitle, "songTitle");
   }
 }

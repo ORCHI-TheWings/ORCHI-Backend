@@ -33,7 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 class ScoreIT extends IntegrationTestBase {
 
   private static final Map<String, Object> FIRST_MOVEMENT =
-      Map.of("title", "1악장", "songTitle", "교향곡", "sourceType", "UPLOADED");
+      Map.of("title", "1악장", "sourceType", "UPLOADED");
 
   @Autowired MockMvc mvc;
 
@@ -72,7 +72,6 @@ class ScoreIT extends IntegrationTestBase {
               .andExpect(status().isCreated())
               .andExpect(jsonPath("$.groupId").value(p.toString()))
               .andExpect(jsonPath("$.title").value("1악장"))
-              .andExpect(jsonPath("$.songTitle").value("교향곡"))
               .andExpect(jsonPath("$.sourceType").value("UPLOADED"));
       UUID scoreId = UUID.fromString(body(created).get("scoreId").asString());
       assertThat(created.andReturn().getResponse().getHeader("Location"))
@@ -107,6 +106,8 @@ class ScoreIT extends IntegrationTestBase {
     assertThat(ofM.get("page").get("totalElements").asLong()).isEqualTo(2);
     for (JsonNode item : ofM.get("content")) {
       UUID owner = owners.get(UUID.fromString(item.get("scoreId").asString()));
+      assertThat(item.propertyNames())
+          .containsExactlyInAnyOrder("scoreId", "groupId", "title", "sourceType", "group");
       assertThat(item.get("groupId").asString()).isEqualTo(owner.toString());
       assertThat(item.get("group").propertyNames()).containsExactlyInAnyOrder("groupId", "name");
       assertThat(item.get("group").get("groupId").asString()).isEqualTo(owner.toString());
@@ -125,9 +126,9 @@ class ScoreIT extends IntegrationTestBase {
     home(m, c.userId()).andExpect(status().isForbidden());
   }
 
-  /** AT-26: a manager changes the title and the song title; nothing else changes. */
+  /** AT-26: a manager changes the title; nothing else changes. */
   @Test
-  void patchChangesOnlyTitleAndSongTitle() throws Exception {
+  void patchChangesOnlyTitle() throws Exception {
     Account c = auth.newAccount("c");
     Account l = auth.newAccount("l");
     Account m = auth.newAccount("m");
@@ -136,25 +137,17 @@ class ScoreIT extends IntegrationTestBase {
     org.addMember(l, p, m.userId());
     UUID s = scores.createScore(l, p, "원래 제목");
 
-    // 1. The LEADER changes the title; sourceType and songTitle stay.
+    // 1. The LEADER changes the title; sourceType stays.
     update(l, s, Map.of("title", "새 제목", "sourceType", "PROVIDED"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.scoreId").value(s.toString()))
         .andExpect(jsonPath("$.groupId").value(p.toString()))
         .andExpect(jsonPath("$.title").value("새 제목"))
-        .andExpect(jsonPath("$.songTitle").value(ScoreFixtures.SONG_TITLE))
         .andExpect(jsonPath("$.sourceType").value("UPLOADED"));
     getScore(m, s)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.title").value("새 제목"))
-        .andExpect(jsonPath("$.songTitle").value(ScoreFixtures.SONG_TITLE))
         .andExpect(jsonPath("$.sourceType").value("UPLOADED"));
-
-    // The song title changes alone as well.
-    update(l, s, Map.of("songTitle", "새 곡"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.title").value("새 제목"))
-        .andExpect(jsonPath("$.songTitle").value("새 곡"));
 
     // 2. A MEMBER cannot change the score.
     update(m, s, Map.of("title", "x")).andExpect(status().isForbidden());
@@ -168,6 +161,23 @@ class ScoreIT extends IntegrationTestBase {
             .getStatus();
     assertThat(deleteStatus).isIn(404, 405);
     getScore(l, s).andExpect(status().isOk());
+  }
+
+  /** Apps that still send the removed {@code songTitle} keep working; the field is ignored. */
+  @Test
+  void removedSongTitleIsIgnored() throws Exception {
+    Account l = auth.newAccount("l");
+    UUID p = org.createOrchestra(l, "P");
+    Map<String, Object> oldBody = new HashMap<>(FIRST_MOVEMENT);
+    oldBody.put("songTitle", "교향곡");
+
+    JsonNode created = body(create(l, p, oldBody).andExpect(status().isCreated()));
+    assertThat(created.propertyNames())
+        .containsExactlyInAnyOrder("scoreId", "groupId", "title", "sourceType");
+    UUID s = UUID.fromString(created.get("scoreId").asString());
+
+    JsonNode updated = body(update(l, s, Map.of("songTitle", "새 곡")).andExpect(status().isOk()));
+    assertThat(updated).isEqualTo(created);
   }
 
   /** AT-28: a score and its parts outside the caller's tree do not exist for the caller. */

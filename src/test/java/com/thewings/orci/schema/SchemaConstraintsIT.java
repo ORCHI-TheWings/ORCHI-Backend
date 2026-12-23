@@ -227,8 +227,8 @@ class SchemaConstraintsIT extends IntegrationTestBase {
   private UUID insertScore(UUID group) {
     UUID id = Ids.next();
     jdbc.update(
-        "INSERT INTO score (score_id, group_id, title, song_title, source_type)"
-            + " VALUES (?, ?, 'title', 'song', 'UPLOADED')",
+        "INSERT INTO score (score_id, group_id, title, source_type)"
+            + " VALUES (?, ?, 'title', 'UPLOADED')",
         id,
         group);
     return id;

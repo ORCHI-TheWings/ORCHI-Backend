@@ -67,8 +67,7 @@ public class ScoreService {
   @Transactional
   public ScoreResponse createScore(UUID callerId, UUID groupId, ScoreCreateRequest request) {
     orgAccess.requireManager(callerId, groupId);
-    Score score =
-        scores.save(new Score(groupId, request.title(), request.songTitle(), request.sourceType()));
+    Score score = scores.save(new Score(groupId, request.title(), request.sourceType()));
     return ScoreResponse.of(score);
   }
 
@@ -104,8 +103,8 @@ public class ScoreService {
   }
 
   /**
-   * Changes the title and song title ({@code MANAGER(소유 그룹)}); {@code sourceType} never changes.
-   * The score row is locked first, so concurrent changes of different fields are all kept.
+   * Changes the title ({@code MANAGER(소유 그룹)}); {@code sourceType} never changes. The score row is
+   * locked first, so a concurrent deletion of the owning group is seen by the permission check.
    */
   @Transactional
   public ScoreResponse updateScore(UUID callerId, UUID scoreId, ScoreUpdateRequest request) {
@@ -116,9 +115,6 @@ public class ScoreService {
     scoreAccess.requireManager(callerId, score);
     if (request.title() != null) {
       score.rename(request.title());
-    }
-    if (request.songTitle() != null) {
-      score.changeSongTitle(request.songTitle());
     }
     return ScoreResponse.of(score);
   }
