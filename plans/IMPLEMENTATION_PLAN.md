@@ -219,7 +219,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 | SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
-| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 그래서 연산은 82개이고, ORCI-Docs API 명세 v1.1(PR #8)에 반영됐고 계약 사본은 서브모듈의 `openapi.yaml`과 같다(이후 v1.2, ORCI-Docs PR #10. v1.3, PR #15에서 연산이 76개가 됐다) |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 이 연산이 더해져 v1.1(ORCI-Docs PR #8)과 v1.2(PR #10)의 연산은 82개였다. v1.3(PR #15)에서 초안 편집 연산 7개가 없어지고 편집 저장이 더해져 지금은 76개다. 계약 사본은 서브모듈의 `openapi.yaml`과 같다 |
 
 ## 9. 알아 둘 위험
 
