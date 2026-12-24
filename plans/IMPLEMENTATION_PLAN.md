@@ -53,7 +53,15 @@
 | F1 | 편집 저장(`save-edits`)으로 저장과 배포를 한 번에, 초안 편집 연산 7개 제거 | `feat/save-edits` | [x] | [x] | [x] | [x] | #48 |
 | F2 | 그룹 종류 `PartGroup.kind`와 개인 그룹의 1인 유지 | `feat/part-group-kind` | [x] | [x] | [x] | [x] | #49 |
 | F3 | 세션 응답의 결과 요약과 연습 범위 표시 번호 | `feat/practice-session-summary` | [x] | [x] | [x] | [x] | #50 |
-| F4 | 명세 동기화 v1.3 (F1–F3 명세 반영, 계약 사본 일치) | `chore/docs-v1.3-sync` | [x] | [ ] | [ ] | [ ] | — |
+| F4 | 명세 동기화 v1.3 (F1–F3 명세 반영, 계약 사본 일치) | `chore/docs-v1.3-sync` | [x] | [x] | [x] | [x] | #51 |
+
+이슈 정리(API 명세 v1.4). 사람이 이슈에서 안을 고르고, 병합도 사람이 승인한 뒤 한다. 체크 규칙은 위와 같다.
+
+| # | 작업 | 브랜치 | 구현 | 시나리오·CI | 리뷰 승인 | 병합 | PR |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| I1 | 연습 통계의 `from`이 가입일보다 앞이어도 허용 (이슈 #44의 2안) | `fix/practice-stats-from` | [x] | [x] | [x] | [x] | #52 |
+| I2 | 악보의 `songTitle`을 없애고 제목을 `title` 하나로 정리 (이슈 #40의 A안) | `refactor/drop-song-title` | [x] | [x] | [x] | [x] | #53 |
+| I3 | 명세 동기화 v1.4 (I1·I2 명세 반영, 계약 사본 일치) | `chore/docs-v1.4-sync` | [x] | [ ] | [ ] | [ ] | — |
 
 ## 1. 목표
 
@@ -219,7 +227,7 @@ Docker가 개발자 PC와 CI에 필요하다. 테스트가 PostgreSQL과 MinIO �
 | SG17 | AI 연동 설정 `orci.ai.enabled`의 기본값은 꺼짐. 켜면 쌓인 outbox부터 발행한다 |
 | SG18 | `notation.json`이 10MB를 넘으면 `result_invalid` |
 | SG22 | 연습 회차 피드백의 `measureId`는 세션 버전이면서 세션 파트(`scorePartId`)의 마디만 받는다. 다른 파트 마디는 `400 INVALID_REFERENCE`(팀 결정). 리포트의 문제 구간도 세션 파트 마디로만 계산한다 |
-| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `from`은 가입일 이후, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 이 연산이 더해져 v1.1(ORCI-Docs PR #8)과 v1.2(PR #10)의 연산은 82개였다. v1.3(PR #15)에서 초안 편집 연산 7개가 없어지고 편집 저장이 더해져 지금은 76개다. 계약 사본은 서브모듈의 `openapi.yaml`과 같다 |
+| SG23 | 연습시간 통계 `getPracticeStats`는 기간 최대 365일, `to`는 오늘 이전(`User.timezone`)만 받고 어기면 `400`. `from`이 가입일 이후여야 한다는 규칙은 앱이 가입일을 알 수 없어 v1.4에서 없앴다(이슈 #44). 1년을 넘는 전체 합계는 새 연산 `GET /users/{userId}/practice-stats/lifetime`(`getLifetimePracticeStats`, `{ totalSeconds }`)이 준다(팀 결정 D20). 이 연산이 더해져 v1.1(ORCI-Docs PR #8)과 v1.2(PR #10)의 연산은 82개였다. v1.3(PR #15)에서 초안 편집 연산 7개가 없어지고 편집 저장이 더해져 지금은 76개다. 계약 사본은 서브모듈의 `openapi.yaml`과 같다 |
 
 ## 9. 알아 둘 위험
 

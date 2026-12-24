@@ -25,7 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * The document served at {@code /v3/api-docs} matches the specification snapshot {@code
  * src/test/resources/contract/openapi.yaml}: all 76 operations under {@code /api/v1} by method,
- * path and {@code operationId} (no missing and no extra operations), and the schemas changed by
+ * path and {@code operationId} (no missing and no extra operations), and the schemas changed since
  * specification v1.3 by property name.
  */
 class OpenApiContractTest extends IntegrationTestBase {
@@ -35,7 +35,7 @@ class OpenApiContractTest extends IntegrationTestBase {
   private static final Set<String> HTTP_METHODS =
       Set.of("get", "put", "post", "delete", "patch", "head", "options", "trace");
 
-  /** Schemas that specification v1.3 added or changed. */
+  /** Schemas that specification v1.3 or a later one added or changed. */
   private static final List<String> CHANGED_SCHEMAS =
       List.of(
           "PartGroup",
@@ -51,7 +51,10 @@ class OpenApiContractTest extends IntegrationTestBase {
           "PracticeSession",
           "PracticeResultSummary",
           "JudgmentCounts",
-          "RangeDisplayNumbers");
+          "RangeDisplayNumbers",
+          "Score",
+          "ScoreCreateRequest",
+          "ScoreUpdateRequest");
 
   @Autowired MockMvc mvc;
 
