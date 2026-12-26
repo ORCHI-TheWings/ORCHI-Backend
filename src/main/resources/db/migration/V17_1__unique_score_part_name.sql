@@ -1,13 +1,13 @@
 -- The parts of one score have different names.
 --
 -- The app shows a part by its name alone, and an upload repeated after a lost response added the
--- same part twice. Existing names first lose the whitespace around them, as the API now stores
--- them. Of the parts that then share a name in a score, the oldest keeps it and each later one gets
--- the first free number, for example "Flute 1st (2)".
+-- same part twice. Existing names first take the form the API now stores: at most 100 characters
+-- and no whitespace around them. Of the parts that then share a name in a score, the oldest keeps
+-- it and each later one gets the first free number, for example "Flute 1st (2)".
 
 UPDATE score_part
-SET part_name = regexp_replace(part_name, '^\s+|\s+$', '', 'g')
-WHERE part_name ~ '^\s|\s$';
+SET part_name = regexp_replace(left(part_name, 100), '^\s+|\s+$', '', 'g')
+WHERE length(part_name) > 100 OR part_name ~ '^\s|\s$';
 
 DO $$
 DECLARE

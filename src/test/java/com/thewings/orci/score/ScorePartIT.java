@@ -139,25 +139,39 @@ class ScorePartIT extends IntegrationTestBase {
     Account l = auth.newAccount("l");
     UUID p = org.createOrchestra(l, "P");
     UUID s = scores.createScore(l, p, "1악장");
-    UUID other = scores.createScore(l, p, "2악장");
 
-    ResultActions first =
-        create(l, s, "{\"partName\":\" 플루트 1st \"}")
-            .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.partName").value("플루트 1st"));
-    // A name of nothing but whitespace is blank, also when the whitespace is not ASCII.
-    UUID firstId = UUID.fromString(body(first).get("scorePartId").asString());
-    update(l, firstId, "{\"partName\":\"\u3000\"}").andExpect(status().isBadRequest());
-    create(l, s, "{\"partName\":\"\u3000\"}").andExpect(status().isBadRequest());
-
+    create(l, s, "{\"partName\":\" 플루트 1st \"}")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.partName").value("플루트 1st"));
     for (String name : List.of("플루트 1st", "플루트 1st ", "\\t플루트 1st")) {
       create(l, s, "{\"partName\":\"" + name + "\"}")
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value("PART_NAME_DUPLICATED"))
           .andExpect(jsonPath("$.type").value("https://orci.app/problems/part-name-duplicated"));
     }
-    create(l, other, "{\"partName\":\"플루트 1st\"}").andExpect(status().isCreated());
     list(l, s).andExpect(jsonPath("$.length()").value(1));
+
+    UUID other = scores.createScore(l, p, "2악장");
+    create(l, other, "{\"partName\":\"플루트 1st\"}").andExpect(status().isCreated());
+  }
+
+  /** A name has 1 to 100 characters, not counting the whitespace around it. */
+  @Test
+  void partNameLengthIsValidated() throws Exception {
+    Account l = auth.newAccount("l");
+    UUID p = org.createOrchestra(l, "P");
+    UUID s = scores.createScore(l, p, "1악장");
+    UUID sp = scores.createScorePart(l, s, "1st");
+    String longest = "가".repeat(100);
+
+    // U+3000 is whitespace too, so a name of nothing else is blank.
+    for (String name : List.of("\u3000", longest + "가")) {
+      create(l, s, "{\"partName\":\"" + name + "\"}").andExpect(status().isBadRequest());
+      update(l, sp, "{\"partName\":\"" + name + "\"}").andExpect(status().isBadRequest());
+    }
+    update(l, sp, "{\"partName\":\" " + longest + " \"}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.partName").value(longest));
   }
 
   /** Renaming follows the same rule, but a part may be sent the name it already has. */
