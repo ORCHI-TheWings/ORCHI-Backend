@@ -27,9 +27,12 @@ public final class ScorePartUpdateRequest {
     return partName;
   }
 
-  /** Sets the new part name; not blank. */
+  /**
+   * Sets the new part name, dropping the whitespace around it, so that validation sees the name to
+   * be stored; not blank.
+   */
   public void setPartName(String partName) {
-    this.partName = partName;
+    this.partName = partName == null ? null : partName.strip();
   }
 
   /**

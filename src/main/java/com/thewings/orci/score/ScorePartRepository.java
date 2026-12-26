@@ -14,6 +14,9 @@ public interface ScorePartRepository extends JpaRepository<ScorePart, UUID> {
   /** Returns the parts of the score, oldest first. */
   List<ScorePart> findByScoreIdOrderByIdAsc(UUID scoreId);
 
+  /** Reports whether the score has a part with exactly this name. */
+  boolean existsByScoreIdAndPartName(UUID scoreId, String partName);
+
   /** Returns the part, locked exclusively until commit. */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select p from ScorePart p where p.id = :scorePartId")
