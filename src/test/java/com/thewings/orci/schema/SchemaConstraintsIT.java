@@ -91,7 +91,7 @@ class SchemaConstraintsIT extends IntegrationTestBase {
     UUID group = insertRootGroup();
     UUID score = insertScore(group);
     UUID version = insertVersion(score, "ACTIVE");
-    UUID part = insertScorePart(score);
+    UUID part = insertScorePart(score, "1st");
 
     String[][] rejected = {
       {"AVAILABLE", null},
@@ -145,8 +145,8 @@ class SchemaConstraintsIT extends IntegrationTestBase {
     UUID score = insertScore(insertRootGroup());
     UUID version1 = insertVersion(score, "ACTIVE");
     UUID version2 = insertVersion(score, "DRAFT");
-    UUID part1 = insertScorePart(score);
-    UUID part2 = insertScorePart(score);
+    UUID part1 = insertScorePart(score, "1st");
+    UUID part2 = insertScorePart(score, "2nd");
 
     // Measures: stable_key is unique within (version, part).
     UUID measure = insertMeasure(version1, part1, "m-1");
@@ -274,12 +274,13 @@ class SchemaConstraintsIT extends IntegrationTestBase {
         stableKey);
   }
 
-  private UUID insertScorePart(UUID score) {
+  private UUID insertScorePart(UUID score, String partName) {
     UUID id = Ids.next();
     jdbc.update(
-        "INSERT INTO score_part (score_part_id, score_id, part_name) VALUES (?, ?, '1st')",
+        "INSERT INTO score_part (score_part_id, score_id, part_name) VALUES (?, ?, ?)",
         id,
-        score);
+        score,
+        partName);
     return id;
   }
 

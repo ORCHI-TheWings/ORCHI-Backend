@@ -54,7 +54,10 @@ class OpenApiContractTest extends IntegrationTestBase {
           "RangeDisplayNumbers",
           "Score",
           "ScoreCreateRequest",
-          "ScoreUpdateRequest");
+          "ScoreUpdateRequest",
+          "ScorePart",
+          "ScorePartCreateRequest",
+          "ScorePartUpdateRequest");
 
   @Autowired MockMvc mvc;
 

@@ -55,6 +55,8 @@ public enum ApiErrorCode implements ProblemCode {
   GROUP_HAS_OTHER_MEMBERS(HttpStatus.CONFLICT, "다른 구성원이 있습니다"),
   /** Another user's open draft remains in the group. */
   FOREIGN_DRAFT_OPEN(HttpStatus.CONFLICT, "다른 사용자의 열린 초안이 있습니다"),
+  /** Another part of the score already has this name. */
+  PART_NAME_DUPLICATED(HttpStatus.CONFLICT, "이 악보에 같은 이름의 파트가 있습니다"),
   /** The score already has a version, so a first version cannot be created. */
   VERSION_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 버전이 있는 악보입니다"),
   /**

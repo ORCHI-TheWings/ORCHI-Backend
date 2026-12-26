@@ -3,6 +3,7 @@ package com.thewings.orci.score;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.UUID;
 
 /**
@@ -16,6 +17,7 @@ import java.util.UUID;
 public final class ScorePartUpdateRequest {
 
   @Pattern(regexp = "(?s).*\\S.*", message = "must not be blank")
+  @Size(max = 100)
   private String partName;
 
   private UUID instrumentId;
@@ -27,9 +29,12 @@ public final class ScorePartUpdateRequest {
     return partName;
   }
 
-  /** Sets the new part name; not blank. */
+  /**
+   * Sets the new part name, dropping the whitespace around it, so that validation sees the name to
+   * be stored; not blank.
+   */
   public void setPartName(String partName) {
-    this.partName = partName;
+    this.partName = partName == null ? null : partName.strip();
   }
 
   /**
