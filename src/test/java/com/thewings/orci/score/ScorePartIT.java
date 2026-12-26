@@ -169,9 +169,13 @@ class ScorePartIT extends IntegrationTestBase {
       create(l, s, "{\"partName\":\"" + name + "\"}").andExpect(status().isBadRequest());
       update(l, sp, "{\"partName\":\"" + name + "\"}").andExpect(status().isBadRequest());
     }
-    update(l, sp, "{\"partName\":\" " + longest + " \"}")
-        .andExpect(status().isOk())
+    create(l, s, "{\"partName\":\" " + longest + " \"}")
+        .andExpect(status().isCreated())
         .andExpect(jsonPath("$.partName").value(longest));
+    String otherLongest = "나".repeat(100);
+    update(l, sp, "{\"partName\":\" " + otherLongest + " \"}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.partName").value(otherLongest));
   }
 
   /** Renaming follows the same rule, but a part may be sent the name it already has. */
