@@ -483,6 +483,77 @@ class RecognitionResultHandlerTest {
         .isEqualTo(objectMapper.readTree("{\"fileOrder\":0,\"page\":1,\"bbox\":null}"));
   }
 
+  @Test
+  void rejectsBboxOutsideItsPageAndAcceptsBboxAtThePageEdge() {
+    final UUID scoreId = Ids.next();
+    ScorePart part1 = new ScorePart(scoreId, null, "Part 1");
+    ScorePart part2 = new ScorePart(scoreId, null, "Part 2");
+    UUID versionId = Ids.next();
+    UUID jobId = Ids.next();
+    final JobView job = runningJob(jobId, versionId, 1);
+    final String prefix = NotationJsonFixtures.attemptPrefix(versionId, jobId, 1);
+    Artifact base =
+        NotationJsonFixtures.twoPartStandard(
+            jobId, versionId, Ids.next(), part1.getId(), part2.getId());
+    when(scoreVersions.findById(versionId)).thenReturn(Optional.of(draftVersion(scoreId)));
+    when(scoreParts.findByScoreIdOrderByIdAsc(scoreId)).thenReturn(List.of(part1, part2));
+
+    // Page 0 is 2480x3508 and page 1 is 1000x800, so each box must be compared with its own page.
+    ObjectNode twoPages = NotationJsonFixtures.parseObject(base.bytes());
+    addPage(twoPages, 0, 1);
+    ((ObjectNode) twoPages.get("pages").get(1)).put("width", 1000).put("height", 800);
+
+    // One pixel past the right or bottom edge, and sums that overflow an int.
+    int[][] outside = {
+      {900, 700, 101, 100},
+      {900, 700, 100, 101},
+      {Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 1},
+      {0, Integer.MAX_VALUE, 1, Integer.MAX_VALUE}
+    };
+    for (int[] box : outside) {
+      ObjectNode badMeasure = twoPages.deepCopy();
+      putBbox(firstMeasurePosition(badMeasure), 1, box);
+      assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(badMeasure, base.summary()));
+
+      ObjectNode badElement = twoPages.deepCopy();
+      putBbox(firstElementPosition(badElement), 1, box);
+      assertInvalidMutation(job, prefix, NotationJsonFixtures.fromNode(badElement, base.summary()));
+    }
+
+    // Boxes that end exactly at the page edge are accepted.
+    putBbox(firstMeasurePosition(twoPages), 1, 900, 700, 100, 100);
+    putBbox(firstElementPosition(twoPages), 0, 0, 0, 2480, 3508);
+    Artifact artifact = NotationJsonFixtures.fromNode(twoPages, base.summary());
+    when(objectStore.read(eq(prefix + "notation.json"), anyLong())).thenReturn(artifact.bytes());
+
+    handler.apply(
+        job, new JobOutcome(prefix, "worker/1.0", artifact.toEventResult("orci", prefix)));
+
+    verify(measures).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
+    verify(elements).saveAllAndFlush(org.mockito.ArgumentMatchers.anyList());
+  }
+
+  private static ObjectNode firstElementPosition(ObjectNode root) {
+    return (ObjectNode)
+        root.get("parts")
+            .get(0)
+            .get("measures")
+            .get(0)
+            .get("elements")
+            .get(0)
+            .get("sourcePosition");
+  }
+
+  private static void putBbox(ObjectNode position, int page, int... box) {
+    position.put("page", page);
+    position
+        .putObject("bbox")
+        .put("x", box[0])
+        .put("y", box[1])
+        .put("width", box[2])
+        .put("height", box[3]);
+  }
+
   private static ObjectNode firstMeasurePosition(ObjectNode root) {
     return (ObjectNode) root.get("parts").get(0).get("measures").get(0).get("sourcePosition");
   }
