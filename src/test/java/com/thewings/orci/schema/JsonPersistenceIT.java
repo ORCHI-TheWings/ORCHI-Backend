@@ -85,7 +85,7 @@ class JsonPersistenceIT extends IntegrationTestBase {
     entityManager.persist(part);
     ScoreVersion version = new ScoreVersion(score.getId(), null, null, null, NOW);
     entityManager.persist(version);
-    Measure measure = new Measure(version.getId(), part.getId(), "m-1", "1", 1);
+    Measure measure = new Measure(version.getId(), part.getId(), "m-1", "1", 1, null);
     entityManager.persist(measure);
     return measure.getId();
   }

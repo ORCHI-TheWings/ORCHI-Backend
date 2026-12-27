@@ -1,10 +1,10 @@
-# 합주온 API — OpenAPI 3.1 변환본. 원본: api-spec.md v1.5 (§1·§1.1·§1.2·§1.4·§2·§5). 2026-12-26
+# 합주온 API — OpenAPI 3.1 변환본. 원본: api-spec.md v1.6 (§1·§1.1·§1.2·§1.4·§2·§5). 2026-12-27
 openapi: 3.1.0
 info:
   title: 합주온 API
-  version: 1.5.0
+  version: 1.6.0
   description: |-
-    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.5 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 76개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
+    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.6 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 76개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
 
     ## 공통 규칙
 
@@ -3369,7 +3369,7 @@ components:
           description: "`PDF_EXPORT`만 (J2)"
     Measure:
       type: object
-      required: [ measureId, versionId, scorePartId, stableKey, displayNumber, playOrder, isExcluded ]
+      required: [ measureId, versionId, scorePartId, stableKey, displayNumber, playOrder, isExcluded, sourcePosition ]
       properties:
         measureId:
           type: string
@@ -3398,6 +3398,47 @@ components:
         isExcluded:
           type: boolean
           description: 편집 저장(`save-edits`)으로만 바뀐다
+        sourcePosition:
+          anyOf:
+            - $ref: "#/components/schemas/MeasureSourcePosition"
+            - type: "null"
+          description: 원본 악보에서의 위치 (인식 결과). 이 개정(v1.6) 전에 인식한 마디는 `null`이다
+          readOnly: true
+    MeasureSourcePosition:
+      type: object
+      description: 마디가 원본 악보에서 차지하는 위치. 인식 워커가 낸 값을 서버가 바꾸지 않고 저장한다 (E-27)
+      required: [ fileOrder, page, bbox ]
+      properties:
+        fileOrder:
+          type: integer
+          minimum: 0
+          description: 마디가 있는 원본 파일. `ScoreFile.fileOrder`와 같은 값
+        page:
+          type: integer
+          minimum: 0
+          description: 그 파일 안의 쪽 번호. 0부터 센다. 이미지 파일은 항상 0
+        bbox:
+          anyOf:
+            - $ref: "#/components/schemas/PixelBox"
+            - type: "null"
+          description: 그 쪽에서 마디가 차지하는 사각형. 위치를 모르면 `null`
+    PixelBox:
+      type: object
+      description: 원본 쪽의 픽셀 사각형. 원점은 쪽의 왼쪽 위다. 사진에 회전 정보(EXIF)가 있으면 그 방향으로 돌린 뒤의 픽셀이다
+      required: [ x, y, width, height ]
+      properties:
+        x:
+          type: integer
+          minimum: 0
+        y:
+          type: integer
+          minimum: 0
+        width:
+          type: integer
+          minimum: 1
+        height:
+          type: integer
+          minimum: 1
     MusicElement:
       type: object
       required: [ elementId, measureId, stableKey, elementType, beatOffset, duration, valuePayload, sourcePosition, recognitionStatus ]
@@ -3427,7 +3468,7 @@ components:
         sourcePosition:
           type: object
           additionalProperties: true
-          description: 원본 페이지·좌표. 생성 후 바뀌지 않는다
+          description: 원본 페이지·좌표. 생성 후 바뀌지 않는다. 인식한 요소의 값은 `MeasureSourcePosition`과 같은 형식이다
         recognitionStatus:
           $ref: "#/components/schemas/RecognitionStatus"
           description: 정정하면 `CORRECTED`, 사용자가 추가한 기호는 `USER_ADDED`, `UNCERTAIN`은 인식 워커만. `uncertainElementCount` = `UNCERTAIN` 수

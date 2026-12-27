@@ -8,11 +8,14 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 import java.util.Objects;
 import java.util.UUID;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * Measure of one part in one score version, produced by recognition.
  *
- * <p>{@code stableKey} matches the same measure across versions.
+ * <p>{@code stableKey} matches the same measure across versions. {@code sourcePosition} is JSON
+ * object text stored as {@code jsonb}.
  */
 @Entity
 @Table(name = "measure")
@@ -37,6 +40,10 @@ public class Measure extends UuidEntity {
   @Column(name = "is_excluded", nullable = false)
   private boolean excluded;
 
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(name = "source_position")
+  private String sourcePosition;
+
   /** For JPA. */
   protected Measure() {}
 
@@ -48,9 +55,16 @@ public class Measure extends UuidEntity {
    * @param stableKey key that matches the measure across versions
    * @param displayNumber measure number as displayed
    * @param playOrder position in the default playing order
+   * @param sourcePosition file, page and pixel area in the original score as JSON object text, or
+   *     {@code null} when the position was never stored
    */
   public Measure(
-      UUID versionId, UUID scorePartId, String stableKey, String displayNumber, int playOrder) {
+      UUID versionId,
+      UUID scorePartId,
+      String stableKey,
+      String displayNumber,
+      int playOrder,
+      String sourcePosition) {
     super(Ids.next());
     this.versionId = Objects.requireNonNull(versionId, "versionId");
     this.scorePartId = Objects.requireNonNull(scorePartId, "scorePartId");
@@ -58,6 +72,7 @@ public class Measure extends UuidEntity {
     this.displayNumber = Objects.requireNonNull(displayNumber, "displayNumber");
     this.playOrder = playOrder;
     this.excluded = false;
+    this.sourcePosition = sourcePosition;
   }
 
   public UUID getVersionId() {
@@ -82,6 +97,11 @@ public class Measure extends UuidEntity {
 
   public boolean isExcluded() {
     return excluded;
+  }
+
+  /** Returns the stored JSON object text, or {@code null} when the position was never stored. */
+  public String getSourcePosition() {
+    return sourcePosition;
   }
 
   /** Marks this measure as excluded from default practice playback. */

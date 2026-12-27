@@ -40,7 +40,8 @@ public class NotationVersionLifecycleHook implements VersionLifecycleHook {
               baseMeasure.getScorePartId(),
               baseMeasure.getStableKey(),
               baseMeasure.getDisplayNumber(),
-              baseMeasure.getPlayOrder());
+              baseMeasure.getPlayOrder(),
+              baseMeasure.getSourcePosition());
       if (baseMeasure.isExcluded()) {
         copy.exclude();
       }
