@@ -50,6 +50,16 @@ public final class RecognitionFixtures {
   public static final Map<String, Object> DEFAULT_SOURCE_POSITION =
       Map.of("page", 0, "x", 10, "y", 20);
 
+  /** Source position that every measure made by these fixtures is stored with. */
+  public static final Map<String, Object> DEFAULT_MEASURE_SOURCE_POSITION =
+      Map.of(
+          "fileOrder",
+          0,
+          "page",
+          0,
+          "bbox",
+          Map.of("x", 210, "y", 480, "width", 520, "height", 180));
+
   private static final Map<JobService, SupportContext> CONTEXTS =
       Collections.synchronizedMap(new IdentityHashMap<>());
 
@@ -195,7 +205,8 @@ public final class RecognitionFixtures {
               measureSpec.scorePartId(),
               measureSpec.stableKey(),
               measureSpec.displayNumber(),
-              measureSpec.playOrder());
+              measureSpec.playOrder(),
+              jsonPayloads.write(DEFAULT_MEASURE_SOURCE_POSITION));
       if (measureSpec.excluded()) {
         measure.exclude();
       }

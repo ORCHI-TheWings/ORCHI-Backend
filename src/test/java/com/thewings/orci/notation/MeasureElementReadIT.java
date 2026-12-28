@@ -2,6 +2,7 @@ package com.thewings.orci.notation;
 
 import static com.thewings.orci.support.AuthFixtures.bearer;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -26,6 +27,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -39,6 +41,7 @@ class MeasureElementReadIT extends IntegrationTestBase {
   @Autowired MusicElementRepository elements;
   @Autowired JobService jobService;
   @Autowired JsonPayloads jsonPayloads;
+  @Autowired JdbcTemplate jdbc;
 
   AuthFixtures auth;
   OrgFixtures org;
@@ -173,7 +176,34 @@ class MeasureElementReadIT extends IntegrationTestBase {
         .andExpect(jsonPath("$.stableKey").value("m-0-1"))
         .andExpect(jsonPath("$.displayNumber").value("1"))
         .andExpect(jsonPath("$.playOrder").value(1))
-        .andExpect(jsonPath("$.isExcluded").value(false));
+        .andExpect(jsonPath("$.isExcluded").value(false))
+        .andExpect(jsonPath("$.sourcePosition.fileOrder").value(0))
+        .andExpect(jsonPath("$.sourcePosition.page").value(0))
+        .andExpect(jsonPath("$.sourcePosition.bbox.x").value(210))
+        .andExpect(jsonPath("$.sourcePosition.bbox.y").value(480))
+        .andExpect(jsonPath("$.sourcePosition.bbox.width").value(520))
+        .andExpect(jsonPath("$.sourcePosition.bbox.height").value(180));
+
+    // A measure whose area is unknown keeps its file and page; one recognized before positions
+    // were stored has no position at all. Both are read without an error.
+    jdbc.update(
+        "UPDATE measure SET source_position = '{\"fileOrder\": 0, \"page\": 0, \"bbox\": null}'"
+            + " WHERE measure_id = ?",
+        sp1Measure1.getId());
+    jdbc.update(
+        "UPDATE measure SET source_position = NULL WHERE measure_id = ?", sp1Measure2.getId());
+    mvc.perform(
+            get("/api/v1/score-versions/" + versionId + "/measures")
+                .param("scorePartId", sp1.toString())
+                .with(bearer(leader.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].sourcePosition.fileOrder").value(0))
+        .andExpect(jsonPath("$[0].sourcePosition.page").value(0))
+        .andExpect(jsonPath("$[0].sourcePosition.bbox").value(nullValue()))
+        .andExpect(jsonPath("$[1].sourcePosition").value(nullValue()));
+    mvc.perform(get("/api/v1/measures/" + sp1Measure2.getId()).with(bearer(leader.accessToken())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.sourcePosition").value(nullValue()));
 
     mvc.perform(
             get("/api/v1/music-elements/" + sampleElement.getId())

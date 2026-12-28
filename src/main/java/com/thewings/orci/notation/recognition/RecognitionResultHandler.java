@@ -32,6 +32,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.IdentityHashMap;
@@ -59,6 +60,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Validates and loads {@code RECOGNITION} job results from {@code notation.json} into {@link
@@ -302,7 +304,7 @@ public class RecognitionResultHandler implements JobResultHandler {
               .formatted(fileVersionId, job.versionId()));
     }
 
-    Set<Integer> pageFileOrders = parseAndValidatePages(root.get("pages"));
+    Map<PageRef, PageSize> pageSizes = parseAndValidatePages(root.get("pages"));
 
     JsonNode partsNode = root.get("parts");
     if (partsNode == null || !partsNode.isArray() || partsNode.isEmpty()) {
@@ -378,11 +380,12 @@ public class RecognitionResultHandler implements JobResultHandler {
         }
         JsonNode measureSourcePosition = requireJsonObject(measureNode, "sourcePosition");
         validateSourcePosition(
-            measureSourcePosition, pageFileOrders, "measure '" + measureStableKey + "'");
+            measureSourcePosition, pageSizes, "measure '" + measureStableKey + "'");
         validateJsonbSafe(
             measureSourcePosition, "measure '" + measureStableKey + "' sourcePosition");
-        distinctJsonbValues.add(
-            serializeJsonObject(measureSourcePosition, "measure sourcePosition"));
+        String measureSourcePositionJson =
+            serializeJsonObject(withPage(measureSourcePosition), "measure sourcePosition");
+        distinctJsonbValues.add(measureSourcePositionJson);
 
         JsonNode elementsNode = measureNode.get("elements");
         if (elementsNode == null || !elementsNode.isArray()) {
@@ -427,14 +430,15 @@ public class RecognitionResultHandler implements JobResultHandler {
           validateJsonbSafe(valuePayloadNode, "element '" + elementStableKey + "' valuePayload");
           JsonNode sourcePositionNode = requireJsonObject(elementNode, "sourcePosition");
           validateSourcePosition(
-              sourcePositionNode, pageFileOrders, "element '" + elementStableKey + "'");
+              sourcePositionNode, pageSizes, "element '" + elementStableKey + "'");
           validateJsonbSafe(
               sourcePositionNode, "element '" + elementStableKey + "' sourcePosition");
           final RecognitionStatus recognitionStatus = parseRecognitionStatus(elementNode);
           validateOptionalConfidence(elementNode);
 
           String valuePayloadJson = serializeJsonObject(valuePayloadNode, "valuePayload");
-          String sourcePositionJson = serializeJsonObject(sourcePositionNode, "sourcePosition");
+          String sourcePositionJson =
+              serializeJsonObject(withPage(sourcePositionNode), "sourcePosition");
           distinctJsonbValues.add(valuePayloadJson);
           distinctJsonbValues.add(sourcePositionJson);
 
@@ -454,7 +458,12 @@ public class RecognitionResultHandler implements JobResultHandler {
         }
 
         parsedMeasures.add(
-            new ParsedMeasure(measureStableKey, displayNumber, playOrder, parsedElements));
+            new ParsedMeasure(
+                measureStableKey,
+                displayNumber,
+                playOrder,
+                measureSourcePositionJson,
+                parsedElements));
         totalMeasures++;
       }
 
@@ -588,7 +597,8 @@ public class RecognitionResultHandler implements JobResultHandler {
                 scorePartId,
                 parsedMeasure.stableKey(),
                 parsedMeasure.displayNumber(),
-                parsedMeasure.playOrder());
+                parsedMeasure.playOrder(),
+                parsedMeasure.sourcePositionJson());
         measureEntities.add(measure);
 
         for (ParsedElement parsedElement : parsedMeasure.elements()) {
@@ -710,11 +720,15 @@ public class RecognitionResultHandler implements JobResultHandler {
     return (int) parsed;
   }
 
-  private static Set<Integer> parseAndValidatePages(JsonNode pagesNode) {
+  /**
+   * Returns the page sizes of {@code pages[]} by file order and page. One file with several pages
+   * has one entry per page: the same {@code fileOrder} and different {@code page}.
+   */
+  private static Map<PageRef, PageSize> parseAndValidatePages(JsonNode pagesNode) {
     if (pagesNode == null || !pagesNode.isArray() || pagesNode.isEmpty()) {
       throw new ResultInvalidException("notation.json pages must be a non-empty array");
     }
-    Set<Integer> pageFileOrders = new HashSet<>();
+    Map<PageRef, PageSize> pageSizes = new HashMap<>();
     for (int i = 0; i < pagesNode.size(); i++) {
       JsonNode page = pagesNode.get(i);
       if (page == null || !page.isObject()) {
@@ -726,10 +740,7 @@ public class RecognitionResultHandler implements JobResultHandler {
         throw new ResultInvalidException(
             "notation.json pages[%d].fileOrder must be >= 0: %d".formatted(i, fileOrder));
       }
-      if (!pageFileOrders.add(fileOrder)) {
-        throw new ResultInvalidException(
-            "Duplicate fileOrder %d in notation.json pages[]".formatted(fileOrder));
-      }
+      int pageNumber = optionalPage(page, "notation.json pages[%d]".formatted(i));
       int width = requireJsonInt(page, "width");
       if (width <= 0) {
         throw new ResultInvalidException(
@@ -740,17 +751,48 @@ public class RecognitionResultHandler implements JobResultHandler {
         throw new ResultInvalidException(
             "notation.json pages[%d].height must be > 0: %d".formatted(i, height));
       }
+      PageRef pageRef = new PageRef(fileOrder, pageNumber);
+      if (pageSizes.putIfAbsent(pageRef, new PageSize(width, height)) != null) {
+        throw new ResultInvalidException(
+            "Duplicate fileOrder %d and page %d in notation.json pages[]"
+                .formatted(fileOrder, pageNumber));
+      }
     }
-    return pageFileOrders;
+    return pageSizes;
+  }
+
+  /**
+   * Returns {@code page} of a {@code pages[]} entry or a position: the page inside its file, from
+   * 0. A value without the field is page 0, as results written before the field existed have none.
+   */
+  private static int optionalPage(JsonNode parent, String ownerLabel) {
+    JsonNode node = parent.get("page");
+    if (node == null) {
+      return 0;
+    }
+    if (!node.isIntegralNumber() || !node.canConvertToInt() || node.intValue() < 0) {
+      throw new ResultInvalidException("%s.page must be an integer >= 0".formatted(ownerLabel));
+    }
+    return node.intValue();
+  }
+
+  /** Returns the position with {@code page} 0 added when it has none, so stored values have it. */
+  private static JsonNode withPage(JsonNode sourcePositionNode) {
+    if (!sourcePositionNode.has("page")) {
+      ((ObjectNode) sourcePositionNode).put("page", 0);
+    }
+    return sourcePositionNode;
   }
 
   private static void validateSourcePosition(
-      JsonNode sourcePositionNode, Set<Integer> pageFileOrders, String ownerLabel) {
+      JsonNode sourcePositionNode, Map<PageRef, PageSize> pageSizes, String ownerLabel) {
     int fileOrder = requireJsonInt(sourcePositionNode, "fileOrder");
-    if (!pageFileOrders.contains(fileOrder)) {
+    int page = optionalPage(sourcePositionNode, "sourcePosition on " + ownerLabel);
+    PageSize pageSize = pageSizes.get(new PageRef(fileOrder, page));
+    if (pageSize == null) {
       throw new ResultInvalidException(
-          "sourcePosition.fileOrder %d on %s is not present in pages[]"
-              .formatted(fileOrder, ownerLabel));
+          "sourcePosition fileOrder %d and page %d on %s are not present in pages[]"
+              .formatted(fileOrder, page, ownerLabel));
     }
     if (!sourcePositionNode.has("bbox")) {
       throw new ResultInvalidException(
@@ -777,6 +819,11 @@ public class RecognitionResultHandler implements JobResultHandler {
       throw new ResultInvalidException(
           "sourcePosition.bbox width and height on %s must be > 0 (width=%d, height=%d)"
               .formatted(ownerLabel, width, height));
+    }
+    if ((long) x + width > pageSize.width() || (long) y + height > pageSize.height()) {
+      throw new ResultInvalidException(
+          "sourcePosition.bbox on %s (x=%d, y=%d, width=%d, height=%d) exceeds its page (%dx%d)"
+              .formatted(ownerLabel, x, y, width, height, pageSize.width(), pageSize.height()));
     }
   }
 
@@ -958,7 +1005,17 @@ public class RecognitionResultHandler implements JobResultHandler {
   private record ParsedPart(int partIndex, UUID scorePartId, List<ParsedMeasure> measures) {}
 
   private record ParsedMeasure(
-      String stableKey, String displayNumber, int playOrder, List<ParsedElement> elements) {}
+      String stableKey,
+      String displayNumber,
+      int playOrder,
+      String sourcePositionJson,
+      List<ParsedElement> elements) {}
+
+  /** One page of an original file: the pair that {@code pages[]} and positions are matched by. */
+  private record PageRef(int fileOrder, int page) {}
+
+  /** Pixel size of one page in {@code pages[]}. */
+  private record PageSize(int width, int height) {}
 
   private record ParsedElement(
       String stableKey,

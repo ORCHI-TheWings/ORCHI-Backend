@@ -183,7 +183,9 @@ public final class NotationJsonFixtures {
    * Builds a section 5.5 {@code notation.json} from explicit part, measure and element definitions.
    *
    * <p>Every element in {@code parts} must have a worker-emittable status ({@link
-   * RecognitionStatus#RECOGNIZED} or {@link RecognitionStatus#UNCERTAIN}).
+   * RecognitionStatus#RECOGNIZED} or {@link RecognitionStatus#UNCERTAIN}). Every measure has the
+   * area of {@link RecognitionFixtures#DEFAULT_MEASURE_SOURCE_POSITION} and no {@code page}, as a
+   * worker result written before the field existed.
    */
   public static Artifact fromParts(
       UUID jobId, UUID versionId, UUID fileId, List<PartInput> partInputs) {
@@ -230,7 +232,11 @@ public final class NotationJsonFixtures {
         measure.put("stableKey", measureInput.stableKey());
         measure.put("displayNumber", measureInput.displayNumber());
         measure.put("playOrder", measureInput.playOrder());
-        putNoBboxSourcePosition(measure, 0);
+        ObjectNode measurePosition = measure.putObject("sourcePosition");
+        measurePosition.put("fileOrder", 0);
+        measurePosition.set(
+            "bbox",
+            MAPPER.valueToTree(RecognitionFixtures.DEFAULT_MEASURE_SOURCE_POSITION.get("bbox")));
 
         ArrayNode elements = measure.putArray("elements");
         for (ElementInput elementInput : measureInput.elements()) {

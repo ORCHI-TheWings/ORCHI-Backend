@@ -113,8 +113,9 @@ class RecognitionResultIT extends IntegrationTestBase {
 
   /**
    * AT-75: a valid section 5.5 {@code notation.json} loads 6 measures (3 per part) and 10 elements
-   * (1 {@code UNCERTAIN}) with backend UUIDv7 IDs, {@code isExcluded = false}, verbatim {@code
-   * source_position} ({@code {"fileOrder": 0, "bbox": null}}) and {@code NEEDS_REVIEW} readiness.
+   * (1 {@code UNCERTAIN}) with backend UUIDv7 IDs, {@code isExcluded = false}, {@code
+   * source_position} of measures and elements as received with page 0 added ({@code {"fileOrder":
+   * 0, "page": 0, "bbox": null}}) and {@code NEEDS_REVIEW} readiness.
    */
   @Test
   void validResultLoadsMeasuresAndElements() throws Exception {
@@ -185,6 +186,11 @@ class RecognitionResultIT extends IntegrationTestBase {
     for (Measure measure : allMeasures) {
       assertThat(UuidV7.isV7(measure.getId())).isTrue();
       assertThat(measure.isExcluded()).isFalse();
+      Map<String, Object> measurePosition = jsonPayloads.read(measure.getSourcePosition());
+      assertThat(measurePosition).containsOnlyKeys("fileOrder", "page", "bbox");
+      assertThat(measurePosition.get("fileOrder")).isEqualTo(0);
+      assertThat(measurePosition.get("page")).isEqualTo(0);
+      assertThat(measurePosition.get("bbox")).isNull();
     }
 
     // Verify 10 MusicElement rows, 1 UNCERTAIN, UUIDv7 IDs, exact source_position.
@@ -203,8 +209,9 @@ class RecognitionResultIT extends IntegrationTestBase {
     for (MusicElement element : allElements) {
       assertThat(UuidV7.isV7(element.getId())).isTrue();
       Map<String, Object> sourcePosition = jsonPayloads.read(element.getSourcePosition());
-      assertThat(sourcePosition).containsOnlyKeys("fileOrder", "bbox");
+      assertThat(sourcePosition).containsOnlyKeys("fileOrder", "page", "bbox");
       assertThat(sourcePosition.get("fileOrder")).isEqualTo(0);
+      assertThat(sourcePosition.get("page")).isEqualTo(0);
       assertThat(sourcePosition.get("bbox")).isNull();
     }
 

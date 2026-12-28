@@ -57,7 +57,10 @@ class OpenApiContractTest extends IntegrationTestBase {
           "ScoreUpdateRequest",
           "ScorePart",
           "ScorePartCreateRequest",
-          "ScorePartUpdateRequest");
+          "ScorePartUpdateRequest",
+          "Measure",
+          "MeasureSourcePosition",
+          "PixelBox");
 
   @Autowired MockMvc mvc;
 

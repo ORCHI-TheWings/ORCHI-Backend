@@ -155,6 +155,8 @@ class DeriveCopyIT extends IntegrationTestBase {
       assertThat(m.get("displayNumber").asString()).isEqualTo(base.get("displayNumber").asString());
       assertThat(m.get("playOrder").asInt()).isEqualTo(base.get("playOrder").asInt());
       assertThat(m.get("isExcluded").asBoolean()).isEqualTo(base.get("isExcluded").asBoolean());
+      assertThat(m.get("sourcePosition").get("bbox").get("width").asInt()).isEqualTo(520);
+      assertThat(m.get("sourcePosition")).isEqualTo(base.get("sourcePosition"));
       if (m.get("isExcluded").asBoolean()) {
         excludedCount++;
       }
