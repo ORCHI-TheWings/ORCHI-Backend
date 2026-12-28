@@ -1,10 +1,10 @@
-# 합주온 API — OpenAPI 3.1 변환본. 원본: api-spec.md v1.6 (§1·§1.1·§1.2·§1.4·§2·§5). 2026-12-27
+# 합주온 API — OpenAPI 3.1 변환본. 원본: api-spec.md v1.7 (§1·§1.1·§1.2·§1.4·§2·§5). 2026-12-28
 openapi: 3.1.0
 info:
   title: 합주온 API
-  version: 1.6.0
+  version: 1.7.0
   description: |-
-    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.6 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 76개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
+    합주온(Orci) 앱 서버 API. 원본 명세는 `api-spec.md` v1.7 (§1 공통 규칙 · §1.4 권한 술어 · §1.5 검증·동시성 · §2 enum · §5 엔드포인트 77개). 둘 중 하나를 고치면 다른 하나도 함께 고친다.
 
     ## 공통 규칙
 
@@ -1044,6 +1044,75 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /part-groups/{groupId}/scores/recognize-title:
+    parameters:
+      - $ref: "#/components/parameters/groupId"
+    post:
+      tags: [ 악보 ]
+      summary: 악보 제목 인식
+      operationId: recognizeScoreTitle
+      description: 악보를 만들기 전에 첫 쪽 이미지에서 곡 제목을 읽는다. 본문은 이미지 한 장의 바이트 그대로다. 크기 제한은 악보 이미지 업로드와 같다(초기값 15MB). 서버는 이미지와 결과를 저장하지 않는다. 앱은 어느 오류든 곡명 칸을 그대로 두고 악보 올리기를 막지 않는다 (§5.6 제목 인식, v1.7)
+      x-permission: MANAGER(g)
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: 읽은 제목. 찾지 못했으면 `title`이 `null`이다
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScoreTitleRecognition"
+        "400":
+          description: 이미지로 읽을 수 없다 (`INVALID_IMAGE`)
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ProblemDetail"
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [ INVALID_IMAGE ]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          description: 크기 제한을 넘었다
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "415":
+          description: "`Content-Type`이 JPEG도 PNG도 아니다"
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "503":
+          description: 제목 인식을 켜지 않았거나 AI 서버가 제때 답하지 않았다 (`TITLE_RECOGNITION_UNAVAILABLE`)
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ProblemDetail"
+                  - type: object
+                    properties:
+                      code:
+                        type: string
+                        enum: [ TITLE_RECOGNITION_UNAVAILABLE ]
   /users/{userId}/scores:
     parameters:
       - $ref: "#/components/parameters/userId"
@@ -3014,6 +3083,14 @@ components:
           type: string
         sourceType:
           $ref: "#/components/schemas/SourceType"
+    ScoreTitleRecognition:
+      type: object
+      description: 악보 이미지에서 읽은 곡 제목 (§5.6 제목 인식, v1.7)
+      required: [ title ]
+      properties:
+        title:
+          type: [ string, "null" ]
+          description: 읽은 제목. 여러 줄이면 한 줄로 이어 준다. 찾지 못했거나 믿기 어려우면 `null`이다
     ScoreUpdateRequest:
       type: object
       description: 본문 `title` (S4)

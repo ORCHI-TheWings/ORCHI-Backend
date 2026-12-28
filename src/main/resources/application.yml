@@ -61,6 +61,13 @@ orci:
     relay-backoff-max: ${ORCI_AI_RELAY_BACKOFF_MAX:1m}
     watchdog-interval: ${ORCI_AI_WATCHDOG_INTERVAL:1m}
     event-wait: ${ORCI_AI_EVENT_WAIT:20s}
+  title:
+    # Title recognition API of the AI server (https://title.<domain>). Blank, the default, turns
+    # the feature off: POST .../scores/recognize-title then answers 503. With an endpoint the
+    # token is required; it is the ORCHI_TITLE_TOKEN of the AI server.
+    endpoint: ${ORCI_TITLE_ENDPOINT:}
+    token: ${ORCI_TITLE_TOKEN:}
+    timeout: ${ORCI_TITLE_TIMEOUT:10s}
 
 springdoc:
   api-docs:

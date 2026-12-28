@@ -17,7 +17,9 @@ public enum HttpProblem implements ProblemCode {
   /** The caller lacks the permission of the operation. */
   FORBIDDEN(HttpStatus.FORBIDDEN),
   /** The target does not exist or is outside what the caller may see. */
-  NOT_FOUND(HttpStatus.NOT_FOUND);
+  NOT_FOUND(HttpStatus.NOT_FOUND),
+  /** The request body is larger than the operation accepts. */
+  CONTENT_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE);
 
   private static final URI ABOUT_BLANK = URI.create("about:blank");
 

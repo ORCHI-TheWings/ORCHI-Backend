@@ -35,6 +35,12 @@ public enum ApiErrorCode implements ProblemCode {
   UPLOAD_MISMATCH(HttpStatus.BAD_REQUEST, "업로드한 파일이 요청과 다릅니다"),
   /** The upload request exceeds the configured count, type or size limits. */
   UPLOAD_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "업로드 제한을 넘었습니다"),
+  /** The request body is not an image that can be decoded. */
+  INVALID_IMAGE(HttpStatus.BAD_REQUEST, "이미지로 읽을 수 없습니다"),
+
+  // 503
+  /** Title recognition is switched off or the AI server did not answer in time. */
+  TITLE_RECOGNITION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 제목을 읽을 수 없습니다"),
 
   // 409
   /** Another account already uses this email. */
