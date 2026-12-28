@@ -64,7 +64,7 @@
 | I3 | 명세 동기화 v1.4 (I1·I2 명세 반영, 계약 사본 일치) | `chore/docs-v1.4-sync` | [x] | [x] | [x] | [x] | #54 |
 | I4 | 같은 악보 안에서 파트 이름 중복 거절과 명세 동기화 v1.5 (이슈 #41) | `feat/part-name-unique` | [x] | [ ] | [ ] | [ ] | #56 |
 | I5 | 마디의 원본 위치 저장과 조회, 명세 동기화 v1.6 (이슈 #55) | `feat/measure-source-position` | [x] | [ ] | [ ] | [ ] | #57 |
-| I6 | 악보 이미지에서 곡 제목 읽기와 명세 동기화 v1.7 (문서 이슈 #24) | `feat/score-title-recognition` | [x] | [ ] | [ ] | [ ] |  |
+| I6 | 악보 이미지에서 곡 제목 읽기와 명세 동기화 v1.7 (문서 이슈 #24) | `feat/score-title-recognition` | [x] | [ ] | [ ] | [ ] |  #59 |
 
 ## 1. 목표
 
