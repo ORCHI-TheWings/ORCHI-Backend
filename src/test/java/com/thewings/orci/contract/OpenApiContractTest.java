@@ -24,7 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * The document served at {@code /v3/api-docs} matches the specification snapshot {@code
- * src/test/resources/contract/openapi.yaml}: all 76 operations under {@code /api/v1} by method,
+ * src/test/resources/contract/openapi.yaml}: all 77 operations under {@code /api/v1} by method,
  * path and {@code operationId} (no missing and no extra operations), and the schemas changed since
  * specification v1.3 by property name.
  */
@@ -60,7 +60,8 @@ class OpenApiContractTest extends IntegrationTestBase {
           "ScorePartUpdateRequest",
           "Measure",
           "MeasureSourcePosition",
-          "PixelBox");
+          "PixelBox",
+          "ScoreTitleRecognition");
 
   @Autowired MockMvc mvc;
 
@@ -74,7 +75,7 @@ class OpenApiContractTest extends IntegrationTestBase {
     Set<Operation> snapshot = snapshotOperations();
     List<Operation> exposed = exposedOperations();
 
-    assertThat(snapshot).hasSize(76);
+    assertThat(snapshot).hasSize(77);
     assertThat(exposed).doesNotHaveDuplicates();
     assertThat(exposed.stream().map(Operation::operationId)).doesNotHaveDuplicates();
     assertThat(new HashSet<>(exposed)).containsExactlyInAnyOrderElementsOf(snapshot);

@@ -1,6 +1,6 @@
 # ORCI Backend
 
-합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.6(`docs/architecture/orci-service-design/api-spec.md`)의 76개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
+합주온(ORCI) 백엔드 저장소입니다. 저장소 전체가 하나의 Spring Boot 프로젝트입니다. API 명세 v1.7(`docs/architecture/orci-service-design/api-spec.md`)의 77개 연산을 `/api/v1` 아래에 구현했고, AI 악보 인식 큐 연동과 운영 스케줄러(방치 세션 정리·14일 보관 삭제)를 포함합니다.
 
 ## 기술 스택
 
@@ -72,7 +72,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | --- | --- | --- |
 | 인증 · 계정 | `/api/v1/auth/*`, `/api/v1/users/**` | 로그인, 토큰 갱신·로그아웃, 회원 가입·조회·수정·비밀번호 변경·탈퇴 |
 | 조직 · 공지 | `/api/v1/part-groups/**`, `/api/v1/memberships/**`, `/api/v1/announcements/**` | 악단·하위 그룹 트리와 개인 그룹(`kind`), 구성원 추가·이동·제외·탈퇴·LEADER 지정, 그룹 삭제, 공지 조회·작성·삭제 |
-| 악보 · 파트 · 버전 · 파일 | `/api/v1/instruments`, `/api/v1/scores/**`, `/api/v1/score-parts/**`, `/api/v1/score-versions/**`, `/api/v1/score-files/**` | 악기 목록, 악보·파트 CRUD, 첫 버전 생성·폐기, 편집 저장(`save-edits`: 마디 제외, 기호 추가·정정·삭제, 공유 필기를 한 번에 저장하고 바로 배포), presigned URL 업로드·파일 등록·다운로드 |
+| 악보 · 파트 · 버전 · 파일 | `/api/v1/instruments`, `/api/v1/scores/**`, `/api/v1/score-parts/**`, `/api/v1/score-versions/**`, `/api/v1/score-files/**` | 악기 목록, 악보·파트 CRUD, 첫 버전 생성·폐기, 편집 저장(`save-edits`: 마디 제외, 기호 추가·정정·삭제, 공유 필기를 한 번에 저장하고 바로 배포), presigned URL 업로드·파일 등록·다운로드, 악보 이미지에서 곡 제목 읽기(`recognize-title`) |
 | 마디 · 요소 · 필기 · 반주 | `/api/v1/measures/**`, `/api/v1/music-elements/**`, `/api/v1/annotations/**`, `/api/v1/accompaniment-parts/**` | 인식된 마디·요소 조회, 필기 조회와 개인(`PRIVATE`) 필기 쓰기, 반주 파트 조회 |
 | 비동기 작업 | `/api/v1/score-versions/{versionId}/processing-jobs`, `/api/v1/processing-jobs/{jobId}` | 인식·반주·PDF 내보내기 작업 조회, `PDF_EXPORT` 요청·재사용·다운로드 URL |
 | 연습 · 결과 · 통계 | `/api/v1/users/{userId}/practice-sessions`, `/api/v1/practice-sessions/**`, `/api/v1/practice-runs/**`, `/api/v1/users/{userId}/practice-stats/**` | 세션 시작·종료·삭제, 회차·피드백 저장, 리포트, 세션마다 결과 요약과 연습 범위 표시 번호, 일일·전체 기간 연습시간 통계 |
@@ -127,6 +127,9 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `ORCI_AI_WATCHDOG_INTERVAL` | `orci.ai.watchdog-interval` | `1m` | 작업 감시 스케줄러(`sweep`) 주기 |
 | `ORCI_AI_EVENT_WAIT` | `orci.ai.event-wait` | `20s` | 이벤트 큐 긴 폴링 대기 시간 (SQS 최대 `20s`) |
 | `ORCI_AI_NOTATION_MAX_BYTES` | `orci.ai.notation-max-bytes` | `10MB` | `notation.json` 읽기 상한 |
+| `ORCI_TITLE_ENDPOINT` | `orci.title.endpoint` | 없음 | AI 서버의 제목 인식 API 주소 (`https://title.<도메인>`, 경로 없이). 비어 있으면 제목 인식을 끄고 `recognize-title`이 `503`을 줍니다 |
+| `ORCI_TITLE_TOKEN` | `orci.title.token` | 없음 | AI 서버의 `ORCHI_TITLE_TOKEN`과 같은 값. 주소를 넣었는데 비어 있으면 앱이 시작하지 않습니다 |
+| `ORCI_TITLE_TIMEOUT` | `orci.title.timeout` | `10s` | 제목 인식 API의 연결과 응답을 기다리는 시간. 넘으면 `503`을 줍니다 |
 | (`ORCI_PRACTICE_FUTURE_TOLERANCE`) | `orci.practice.future-tolerance` | `5m` | 연습 세션·회차 요청 시각의 미래 허용 오차 |
 | (`ORCI_PRACTICE_STALE_AFTER`) | `orci.practice.stale-after` | `12h` | `IN_PROGRESS` 세션을 방치로 판정해 `ABORTED`로 닫기까지의 경과 시간 |
 | (`ORCI_RETENTION_PERIOD`) | `orci.retention.period` | `14d` | 폐기·대체·탈퇴 데이터 하드 삭제까지의 보관 기간 |
@@ -162,7 +165,9 @@ docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
 
 ### 배포 주소와 접근 제한
 
-백엔드 서버와 AI 서버는 서로 다른 서버에 배치하며, 서버 사이 연결은 두 주소로만 엽니다.
+백엔드 서버와 AI 서버는 서로 다른 서버에 배치하며, 서버 사이 연결은 세 주소로만 엽니다.
+
+- **제목 인식 (`https://title.<도메인>`)**: AI 서버의 리버스 프록시가 `443`을 받아 같은 서버의 제목 인식 API로 전달하고 백엔드 서버의 고정 공인 IP만 허용합니다. 백엔드에는 `ORCI_TITLE_ENDPOINT=https://title.<도메인>`과 AI 서버와 같은 `ORCI_TITLE_TOKEN`을 넣습니다. 열기 전에는 두 값을 비워 두면 됩니다.
 
 - **큐 (`https://queue.<도메인>`)**: AI 서버의 리버스 프록시(Caddy)가 `443`을 받아 내부 ElasticMQ(`9324`)로 전달하고 백엔드 서버의 고정 공인 IP만 허용합니다. 백엔드 배포 환경에서는 `ORCI_AI_ENABLED=true`, `ORCI_AI_SQS_ENDPOINT=https://queue.<도메인>`으로 설정합니다. 프록시 응답 시간 제한은 `ORCI_AI_EVENT_WAIT`(20초)보다 길게 둡니다.
 - **객체 저장소 (`https://storage.<도메인>`)**: 백엔드 서버 MinIO의 외부 주소(`STORAGE_PUBLIC_ENDPOINT`)로 워커가 직접 접속해 원본을 읽고 결과를 씁니다. 워커에는 루트 자격 증명 대신 원본 키 접두사(`scores/*`) 읽기와 `recognition/*` 읽기·쓰기만 허용하는 전용 MinIO 계정을 발급합니다.
@@ -254,7 +259,7 @@ src/main/java/com/thewings/orci/
 │              PracticeProperties, PracticeSessionService, retention(PracticePurgeStep)
 ├── jobs/      ProcessingJob, JobService, OutboxJobDispatcher, JobResultHandler,
 │              spi(JobInputSource), transport(JobQueue·OutboxRelay·JobEventConsumer), retention(JobsPurgeStep)
-├── infra/     s3(S3ObjectStore), sqs(SqsJobQueue·AiProperties·릴레이/소비/감시 러너)
+├── infra/     s3(S3ObjectStore), sqs(SqsJobQueue·AiProperties·릴레이/소비/감시 러너), title(HttpTitleReader)
 └── ops/       RetentionProperties, OpsProperties, OpsConfig, OpsScheduler,
                PgAdvisoryLock, StaleSessionCleanupJob, RetentionCleanupJob
 src/main/resources/application.yml       설정
@@ -272,8 +277,8 @@ src/test/java/com/thewings/orci/
 ├── jobs/          작업 상태 전이·outbox·감시 테스트
 ├── infra/         S3·SQS 어댑터 및 인식 왕복 통합 테스트
 ├── ops/           방치 세션 정리·보관 삭제 통합 테스트 및 설정 단위 테스트 (AT-63~AT-67, AT-83)
-└── contract/      OpenApiContractTest (명세 스냅샷의 76개 연산과 v1.3부터 바뀐 스키마 일치 검사)
-src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs 8389fe7, v1.6. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
+└── contract/      OpenApiContractTest (명세 스냅샷의 77개 연산과 v1.3부터 바뀐 스키마 일치 검사)
+src/test/resources/contract/openapi.yaml  명세 openapi.yaml의 사본 (ORCI-Docs ecc186f, v1.7. 서브모듈을 올릴 때 함께 맞춘다). CI는 서브모듈을 받지 않습니다
 src/test/resources/config/application.yml 테스트 전용 설정 (테스트용 JWT 키)
 ```
 
