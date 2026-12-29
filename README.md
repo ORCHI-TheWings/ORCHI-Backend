@@ -99,7 +99,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | `STORAGE_ENDPOINT` | `orci.storage.endpoint` | `http://localhost:9000` | 백엔드가 S3 API로 직접 붙는 주소 (`compose.yaml`의 `app`은 `http://minio:9000`) |
 | `STORAGE_PUBLIC_ENDPOINT` | `orci.storage.public-endpoint` | `http://localhost:9000` | presigned URL 서명에 쓰는 클라이언트 접근 주소 (배포에서는 외부 저장소 주소) |
 | `STORAGE_REGION` | `orci.storage.region` | `us-east-1` | S3 서명 리전 |
-| `STORAGE_BUCKET` | `orci.storage.bucket` | `orci` | 객체 저장소 버킷 이름 (시작 시 없으면 자동 생성) |
+| `STORAGE_BUCKET` | `orci.storage.bucket` | `orchi` | 객체 저장소 버킷 이름 (시작 시 없으면 자동 생성) |
 | `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` | `orci.storage.access-key` / `secret-key` | 없음 (**필수**) | MinIO와 백엔드가 쓰는 저장소 자격 증명. 없거나 비면 앱과 `compose.yaml`이 시작하지 않습니다. 로컬 개발 값은 `.env.example`에 있고, 공유·배포 환경은 따로 만듭니다 |
 | `STORAGE_URL_TTL` | `orci.storage.url-ttl` | `10m` | presigned URL 기본 유효 시간 |
 | `JOBS_MAX_ATTEMPTS` | `orci.jobs.max-attempts` | `3` | 재시도 가능한 작업 실패의 최대 시도 횟수 |
@@ -113,21 +113,21 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 | (`ORCI_UPLOAD_MAX_PDF_BYTES`) | `orci.upload.max-pdf-bytes` | `50MB` | PDF(`application/pdf`) 파일 크기 상한. PDF를 켠 경우 쪽수 한도(≤ 30쪽)는 업로드 시점이 아니라 인식 단계에서 검사합니다 |
 | `ORCI_AI_ENABLED` | `orci.ai.enabled` | `false` | AI 큐 릴레이·이벤트 소비자·감시 스케줄러 활성화 여부. `false`이면 큐 없이 기동하며 outbox 행만 쌓입니다 |
 | `ORCI_AI_ROUTE` | `orci.ai.route` | `DIRECT` | 인식 경로(`DIRECT`: 인식 큐, `RESTORE`: 복원 큐). MVP는 `DIRECT`만 사용합니다 |
-| `ORCI_AI_SQS_ENDPOINT` | `orci.ai.sqs.endpoint` | `http://localhost:9324` (`compose.yaml`은 비어 있음) | SQS API 큐 브로커 주소. 로컬 JVM(`bootRun`)은 `http://localhost:9324`, 로컬 Compose(`compose.ai-local.yaml`)는 `http://elasticmq:9324`, 배포는 `https://queue.<도메인>`을 씁니다. `compose.yaml`에서는 컨테이너 내부 `localhost`가 앱 자신을 가리키지 않도록 기본 비워 두며 `ORCI_AI_ENABLED=true`일 때 반드시 지정해야 합니다 |
+| `ORCI_AI_SQS_ENDPOINT` | `orci.ai.sqs.endpoint` | `http://localhost:9324` (`compose.yaml`은 비어 있음) | SQS API 큐 브로커 주소. 로컬 JVM(`bootRun`)은 `http://localhost:9324`, 로컬 Compose(`compose.ai-local.yaml`)와 배포(`compose.deploy.yaml`)는 `http://elasticmq:9324`를 씁니다. `compose.yaml`에서는 컨테이너 내부 `localhost`가 앱 자신을 가리키지 않도록 기본 비워 두며 `ORCI_AI_ENABLED=true`일 때 반드시 지정해야 합니다 |
 | `ORCI_AI_SQS_REGION` | `orci.ai.sqs.region` | `us-east-1` | SQS 서명 리전 |
 | `ORCI_AI_SQS_ACCESS_KEY` / `ORCI_AI_SQS_SECRET_KEY` | `orci.ai.sqs.access-key` / `secret-key` | `x` / `x` | SQS 자격 증명 (ElasticMQ는 자격 증명을 검사하지 않습니다) |
 | `ORCI_AI_SQS_API_CALL_TIMEOUT` | `orci.ai.sqs.api-call-timeout` | `30s` | AWS SDK v2 `SqsClient` 전체 API 호출 제한 시간(재시도 포함, `api-call-attempt-timeout` 이상) |
 | `ORCI_AI_SQS_API_CALL_ATTEMPT_TIMEOUT` | `orci.ai.sqs.api-call-attempt-timeout` | `25s` | AWS SDK v2 `SqsClient` 개별 요청 제한 시간 (긴 폴링 `orci.ai.event-wait`보다 커야 합니다) |
-| `ORCI_AI_QUEUE_RESTORATION` | `orci.ai.queues.restoration` | `orci-restoration-requests` | 복원 요청 큐 이름 |
-| `ORCI_AI_QUEUE_RECOGNITION` | `orci.ai.queues.recognition` | `orci-recognition-requests` | 인식 요청 큐 이름 |
-| `ORCI_AI_QUEUE_EVENTS` | `orci.ai.queues.events` | `orci-job-events` | 워커 이벤트 큐 이름 |
+| `ORCI_AI_QUEUE_RESTORATION` | `orci.ai.queues.restoration` | `orchi-restoration-requests` | 복원 요청 큐 이름 |
+| `ORCI_AI_QUEUE_RECOGNITION` | `orci.ai.queues.recognition` | `orchi-recognition-requests` | 인식 요청 큐 이름 |
+| `ORCI_AI_QUEUE_EVENTS` | `orci.ai.queues.events` | `orchi-job-events` | 워커 이벤트 큐 이름 |
 | `ORCI_AI_RELAY_INTERVAL` | `orci.ai.relay-interval` | `1s` | outbox 릴레이 주기 |
 | `ORCI_AI_RELAY_BACKOFF_INITIAL` | `orci.ai.relay-backoff-initial` | `2s` | 입력 준비 일시 오류 뒤 행별 지수 백오프 초기 대기 시간 (작업을 실패시키지 않고 행을 미발행으로 유지) |
 | `ORCI_AI_RELAY_BACKOFF_MAX` | `orci.ai.relay-backoff-max` | `1m` | 입력 준비 일시 오류 뒤 행별 지수 백오프 최대 대기 시간 |
 | `ORCI_AI_WATCHDOG_INTERVAL` | `orci.ai.watchdog-interval` | `1m` | 작업 감시 스케줄러(`sweep`) 주기 |
 | `ORCI_AI_EVENT_WAIT` | `orci.ai.event-wait` | `20s` | 이벤트 큐 긴 폴링 대기 시간 (SQS 최대 `20s`) |
 | `ORCI_AI_NOTATION_MAX_BYTES` | `orci.ai.notation-max-bytes` | `10MB` | `notation.json` 읽기 상한 |
-| `ORCI_TITLE_ENDPOINT` | `orci.title.endpoint` | 없음 | AI 서버의 제목 인식 API 주소 (`https://title.<도메인>`, 경로 없이). 비어 있으면 제목 인식을 끄고 `recognize-title`이 `503`을 줍니다 |
+| `ORCI_TITLE_ENDPOINT` | `orci.title.endpoint` | 없음 | AI 서버의 제목 인식 API 주소 (배포는 SSH 터널 주소 `http://host.docker.internal:8000`, 경로 없이). 비어 있으면 제목 인식을 끄고 `recognize-title`이 `503`을 줍니다 |
 | `ORCI_TITLE_TOKEN` | `orci.title.token` | 없음 | AI 서버의 `ORCHI_TITLE_TOKEN`과 같은 값. 주소를 넣었는데 비어 있으면 앱이 시작하지 않습니다 |
 | `ORCI_TITLE_TIMEOUT` | `orci.title.timeout` | `10s` | 제목 인식 API의 연결과 응답을 기다리는 시간. 넘으면 `503`을 줍니다 |
 | (`ORCI_PRACTICE_FUTURE_TOLERANCE`) | `orci.practice.future-tolerance` | `5m` | 연습 세션·회차 요청 시각의 미래 허용 오차 |
@@ -149,7 +149,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 
 ### 로컬 실행 (`compose.ai-local.yaml`)
 
-`compose.yaml`에는 배포 구성(PostgreSQL, MinIO, app)만 두고 큐 브로커는 넣지 않으며, `app` 컨테이너의 `ORCI_AI_SQS_ENDPOINT` 기본값은 비워 둡니다(컨테이너 안에서 `localhost`는 앱 자신을 가리키고, AI 연동은 기본 꺼짐). 로컬에서 ElasticMQ(`softwaremill/elasticmq-native:1.7.1`, 포트 `9324`)를 함께 띄우려면 `compose.ai-local.yaml` 오버레이를 씁니다(네트워크 내부 주소 `http://elasticmq:9324`를 자동 설정).
+`compose.yaml`에는 공통 구성(PostgreSQL, MinIO, app)만 두고 큐 브로커는 넣지 않으며, `app` 컨테이너의 `ORCI_AI_SQS_ENDPOINT` 기본값은 비워 둡니다(컨테이너 안에서 `localhost`는 앱 자신을 가리키고, AI 연동은 기본 꺼짐). 로컬에서 ElasticMQ(`softwaremill/elasticmq-native:1.7.1`, 포트 `9324`)를 함께 띄우려면 `compose.ai-local.yaml` 오버레이를 씁니다(네트워크 내부 주소 `http://elasticmq:9324`를 자동 설정).
 
 ```bash
 # 1) 의존 컨테이너만 띄우고 로컬 JVM으로 실행
@@ -161,16 +161,38 @@ ORCI_AI_ENABLED=true ./gradlew bootRun
 docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
 ```
 
-큐 3개(`orci-restoration-requests`, `orci-recognition-requests`, `orci-job-events`)의 가시성 제한(요청 큐 120초, 이벤트 큐 30초)과 긴 폴링 대기(20초)는 [`deploy/elasticmq/elasticmq.conf`](deploy/elasticmq/elasticmq.conf)에 정의되어 있습니다. ElasticMQ 1.7.1은 설정 파일로 메시지 보관 기간(명세 §6.1의 14일)을 지정하는 옵션을 제공하지 않으므로, 로컬·MVP ElasticMQ에서는 기본 메모리 동작을 따르고 운영 Amazon SQS 전환 시 `MessageRetentionPeriod=1209600`(14일)을 적용합니다.
+큐 3개(`orchi-restoration-requests`, `orchi-recognition-requests`, `orchi-job-events`)의 가시성 제한(요청 큐 120초, 이벤트 큐 30초)과 긴 폴링 대기(20초)는 [`deploy/elasticmq/elasticmq.conf`](deploy/elasticmq/elasticmq.conf)에 정의되어 있습니다. ElasticMQ 1.7.1은 설정 파일로 메시지 보관 기간(명세 §6.1의 14일)을 지정하는 옵션을 제공하지 않으므로, 로컬·MVP ElasticMQ에서는 기본 메모리 동작을 따르고 운영 Amazon SQS 전환 시 `MessageRetentionPeriod=1209600`(14일)을 적용합니다.
 
-### 배포 주소와 접근 제한
+### 배포 구성 (`compose.deploy.yaml`)
 
-백엔드 서버와 AI 서버는 서로 다른 서버에 배치하며, 서버 사이 연결은 세 주소로만 엽니다.
+백엔드 서버와 AI 서버는 서로 다른 서버입니다. AI 서버(엘리스 인스턴스)는 그 자체가 컨테이너라 Docker를 쓸 수 없고 80·443 포트를 받지 않으므로, 큐를 백엔드 서버에 두고 **백엔드 서버가 AI 서버로 거는 SSH 연결 하나**로 양쪽을 잇습니다. AI 서버 쪽 설치는 ORCHI-AI의 `guides/12-native-serving.md`에 있습니다.
 
-- **제목 인식 (`https://title.<도메인>`)**: AI 서버의 리버스 프록시가 `443`을 받아 같은 서버의 제목 인식 API로 전달하고 백엔드 서버의 고정 공인 IP만 허용합니다. 백엔드에는 `ORCI_TITLE_ENDPOINT=https://title.<도메인>`과 AI 서버와 같은 `ORCI_TITLE_TOKEN`을 넣습니다. 열기 전에는 두 값을 비워 두면 됩니다.
+| 연결 | SSH 전달 | 쓰는 쪽 |
+| --- | --- | --- |
+| 큐 (ElasticMQ) | `RemoteForward` AI 서버 `127.0.0.1:9324` → 백엔드 서버 `127.0.0.1:9324` | 인식 워커 |
+| 객체 저장소 (MinIO) | `RemoteForward` AI 서버 `127.0.0.1:9000` → 백엔드 서버 `127.0.0.1:9000` | 인식 워커 |
+| 제목 인식 API | `LocalForward` 백엔드 서버 `172.17.0.1:8000` → AI 서버 `127.0.0.1:8000` | `app` 컨테이너 (`host.docker.internal:8000`) |
 
-- **큐 (`https://queue.<도메인>`)**: AI 서버의 리버스 프록시(Caddy)가 `443`을 받아 내부 ElasticMQ(`9324`)로 전달하고 백엔드 서버의 고정 공인 IP만 허용합니다. 백엔드 배포 환경에서는 `ORCI_AI_ENABLED=true`, `ORCI_AI_SQS_ENDPOINT=https://queue.<도메인>`으로 설정합니다. 프록시 응답 시간 제한은 `ORCI_AI_EVENT_WAIT`(20초)보다 길게 둡니다.
-- **객체 저장소 (`https://storage.<도메인>`)**: 백엔드 서버 MinIO의 외부 주소(`STORAGE_PUBLIC_ENDPOINT`)로 워커가 직접 접속해 원본을 읽고 결과를 씁니다. 워커에는 루트 자격 증명 대신 원본 키 접두사(`scores/*`) 읽기와 `recognition/*` 읽기·쓰기만 허용하는 전용 MinIO 계정을 발급합니다.
+ElasticMQ에는 인증이 없으므로 `9324`를 외부에 열지 않습니다. 외부에 여는 것은 리버스 프록시 뒤의 API와 저장소(`STORAGE_PUBLIC_ENDPOINT`)뿐입니다.
+
+1. 서버의 `.env`에 비밀 값과 함께 아래 값을 넣습니다. 큐 주소와 `ORCI_AI_ENABLED=true`는 `compose.deploy.yaml`의 기본값을 씁니다.
+
+   ```dotenv
+   COMPOSE_FILE=compose.yaml:compose.deploy.yaml
+   STORAGE_PUBLIC_ENDPOINT=https://storage.<도메인>
+   CORS_ALLOWED_ORIGINS=https://<도메인>
+   ORCI_TITLE_ENDPOINT=http://host.docker.internal:8000
+   ORCI_TITLE_TOKEN=<AI 서버의 ORCHI_TITLE_TOKEN과 같은 값>
+   ```
+
+2. `docker compose up -d --build`로 띄웁니다.
+3. [`deploy/tunnel/ssh_config.example`](deploy/tunnel/ssh_config.example)을 `/root/.ssh/orchi-tunnel.conf`로, [`deploy/tunnel/orchi-ai-tunnel.service`](deploy/tunnel/orchi-ai-tunnel.service)를 `/etc/systemd/system/`으로 복사하고 `systemctl enable --now orchi-ai-tunnel`을 실행합니다.
+
+터널이 끊기면 5초 뒤 다시 연결합니다. 끊기는 순간 워커에 전달되던 요청은 가시성 제한(120초)이 지난 뒤 다시 처리됩니다. ElasticMQ는 메시지를 메모리에만 두므로 브로커가 재시작하면 대기 중인 메시지가 사라지고, 감시 스케줄러가 다시 발행합니다.
+
+기본 버킷은 `orchi`, 큐는 `orchi-*`입니다. 이전 기본값(`orci`)으로 만든 버킷은 자동으로 옮겨지지 않습니다. 계속 쓰려면 `STORAGE_BUCKET=orci`를 명시하거나 객체를 새 버킷으로 복사합니다.
+
+워커에는 루트 자격 증명 대신 원본 키 접두사(`scores/*`) 읽기와 `recognition/*` 읽기·쓰기만 허용하는 전용 MinIO 계정을 발급합니다.
 
 ```json
 {
@@ -179,17 +201,17 @@ docker compose -f compose.yaml -f compose.ai-local.yaml up -d --build
     {
       "Effect": "Allow",
       "Action": ["s3:GetObject"],
-      "Resource": ["arn:aws:s3:::orci/scores/*"]
+      "Resource": ["arn:aws:s3:::orchi/scores/*"]
     },
     {
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject"],
-      "Resource": ["arn:aws:s3:::orci/recognition/*"]
+      "Resource": ["arn:aws:s3:::orchi/recognition/*"]
     },
     {
       "Effect": "Allow",
       "Action": ["s3:ListBucket"],
-      "Resource": ["arn:aws:s3:::orci"],
+      "Resource": ["arn:aws:s3:::orchi"],
       "Condition": {
         "StringLike": {
           "s3:prefix": ["scores/*", "recognition/*"]

@@ -108,7 +108,7 @@ public class RecognitionResultHandler implements JobResultHandler {
       MusicElementRepository elements,
       DataSource dataSource,
       RecognitionResultProperties properties,
-      @Value("${orci.storage.bucket:orci}") String storageBucket) {
+      @Value("${orci.storage.bucket:orchi}") String storageBucket) {
     this.objectStore = Objects.requireNonNull(objectStore, "objectStore");
     this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     this.strictNotationMapper =

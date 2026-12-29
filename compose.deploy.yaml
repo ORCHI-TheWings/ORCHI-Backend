@@ -1,0 +1,37 @@
+# Deployment overlay for the backend server: the queue broker, restart policies and proxy headers.
+# Put `COMPOSE_FILE=compose.yaml:compose.deploy.yaml` in the server's `.env`, then:
+#   docker compose up -d --build
+# The AI server reaches the broker and the storage only through the SSH tunnel in deploy/tunnel.
+services:
+  postgres:
+    restart: unless-stopped
+
+  minio:
+    restart: unless-stopped
+
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.7.1
+    ports:
+      - "127.0.0.1:9324:9324"
+    volumes:
+      - ./deploy/elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 9324"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    restart: unless-stopped
+    depends_on:
+      elasticmq:
+        condition: service_healthy
+    # The tunnel opens the title recognition API on the host's docker0 address.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # Trust X-Forwarded-Proto from the reverse proxy, or POSTs from the https page fail CORS (403).
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      ORCI_AI_ENABLED: ${ORCI_AI_ENABLED:-true}
+      ORCI_AI_SQS_ENDPOINT: ${ORCI_AI_SQS_ENDPOINT:-http://elasticmq:9324}

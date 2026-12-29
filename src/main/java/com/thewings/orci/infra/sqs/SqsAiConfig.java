@@ -67,7 +67,7 @@ public class SqsAiConfig {
         List<JobInputSource> inputSources,
         ObjectMapper objectMapper,
         AiProperties properties,
-        @Value("${orci.storage.bucket:orci}") String storageBucket) {
+        @Value("${orci.storage.bucket:orchi}") String storageBucket) {
       return new JobRequestFactory(inputSources, objectMapper, properties.route(), storageBucket);
     }
 

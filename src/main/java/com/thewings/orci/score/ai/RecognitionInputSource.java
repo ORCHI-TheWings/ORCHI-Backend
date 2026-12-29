@@ -59,7 +59,7 @@ public class RecognitionInputSource implements JobInputSource {
       ScoreVersionRepository scoreVersions,
       ScorePartRepository scoreParts,
       ObjectStore objectStore,
-      @Value("${orci.storage.bucket:orci}") String bucket) {
+      @Value("${orci.storage.bucket:orchi}") String bucket) {
     this.scoreFiles = Objects.requireNonNull(scoreFiles, "scoreFiles");
     this.scoreVersions = Objects.requireNonNull(scoreVersions, "scoreVersions");
     this.scoreParts = Objects.requireNonNull(scoreParts, "scoreParts");

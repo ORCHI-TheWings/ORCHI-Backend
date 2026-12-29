@@ -171,13 +171,13 @@ class OutboxRelayIT extends IntegrationTestBase {
     JsonNode source = sources.get(0);
     assertThat(source.get("fileId").asString()).isEqualTo(v1File.getId().toString());
     assertThat(source.get("fileOrder").intValue()).isEqualTo(0);
-    assertThat(source.get("bucket").asString()).isEqualTo("orci");
+    assertThat(source.get("bucket").asString()).isEqualTo("orchi");
     assertThat(source.get("key").asString()).isEqualTo(v1File.getFileUri());
     assertThat(source.get("contentType").asString()).isEqualTo("image/png");
     assertThat(source.get("byteSize").longValue()).isEqualTo(1000L);
 
     JsonNode output = payload.get("output");
-    assertThat(output.get("bucket").asString()).isEqualTo("orci");
+    assertThat(output.get("bucket").asString()).isEqualTo("orchi");
     assertThat(output.get("prefix").asString())
         .isEqualTo("recognition/" + v1 + "/" + j1.getId() + "/1/");
 
@@ -565,7 +565,7 @@ class OutboxRelayIT extends IntegrationTestBase {
         };
 
     JobRequestFactory factory =
-        new JobRequestFactory(List.of(flakySource), objectMapper, AiRoute.DIRECT, "orci");
+        new JobRequestFactory(List.of(flakySource), objectMapper, AiRoute.DIRECT, "orchi");
     OutboxRelay relay =
         new OutboxRelay(
             namedJdbc,
@@ -696,13 +696,13 @@ class OutboxRelayIT extends IntegrationTestBase {
     JsonNode source = sources.get(0);
     assertThat(source.get("fileId").asString()).isEqualTo(file.getId().toString());
     assertThat(source.get("fileOrder").intValue()).isEqualTo(0);
-    assertThat(source.get("bucket").asString()).isEqualTo("orci");
+    assertThat(source.get("bucket").asString()).isEqualTo("orchi");
     assertThat(source.get("key").asString()).isEqualTo(file.getFileUri());
     assertThat(source.get("contentType").asString()).isEqualTo("image/png");
     assertThat(source.get("byteSize").longValue()).isEqualTo(1024L);
 
     JsonNode output = payload.get("output");
-    assertThat(output.get("bucket").asString()).isEqualTo("orci");
+    assertThat(output.get("bucket").asString()).isEqualTo("orchi");
     assertThat(output.get("prefix").asString())
         .isEqualTo("recognition/" + versionId + "/" + job.getId() + "/1/");
 
@@ -756,7 +756,7 @@ class OutboxRelayIT extends IntegrationTestBase {
   }
 
   private OutboxRelay relayFor(AiRoute route, JobQueue queue) {
-    JobRequestFactory factory = new JobRequestFactory(inputSources, objectMapper, route, "orci");
+    JobRequestFactory factory = new JobRequestFactory(inputSources, objectMapper, route, "orchi");
     return new OutboxRelay(namedJdbc, transactionManager, factory, queue, jobService, clock);
   }
 

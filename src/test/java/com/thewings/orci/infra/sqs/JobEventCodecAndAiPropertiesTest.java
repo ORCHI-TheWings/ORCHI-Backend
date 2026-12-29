@@ -116,9 +116,9 @@ class JobEventCodecAndAiPropertiesTest {
           assertThat(props.sqs().secretKey()).isEqualTo("x");
           assertThat(props.sqs().apiCallTimeout()).isEqualTo(Duration.ofSeconds(30));
           assertThat(props.sqs().apiCallAttemptTimeout()).isEqualTo(Duration.ofSeconds(25));
-          assertThat(props.queues().restoration()).isEqualTo("orci-restoration-requests");
-          assertThat(props.queues().recognition()).isEqualTo("orci-recognition-requests");
-          assertThat(props.queues().events()).isEqualTo("orci-job-events");
+          assertThat(props.queues().restoration()).isEqualTo("orchi-restoration-requests");
+          assertThat(props.queues().recognition()).isEqualTo("orchi-recognition-requests");
+          assertThat(props.queues().events()).isEqualTo("orchi-job-events");
           assertThat(props.relayInterval()).isEqualTo(Duration.ofSeconds(1));
           assertThat(props.relayBackoffInitial()).isEqualTo(Duration.ofSeconds(2));
           assertThat(props.relayBackoffMax()).isEqualTo(Duration.ofMinutes(1));
