@@ -40,7 +40,7 @@ public final class QueueTestSupport {
   /** Default test queue names matching {@code application.yml} and {@code elasticmq-test.conf}. */
   public static final AiProperties.Queues DEFAULT_QUEUES =
       new AiProperties.Queues(
-          "orci-restoration-requests", "orci-recognition-requests", "orci-job-events");
+          "orchi-restoration-requests", "orchi-recognition-requests", "orchi-job-events");
 
   private static volatile GenericContainer<?> container;
 

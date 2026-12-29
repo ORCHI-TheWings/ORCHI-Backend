@@ -168,9 +168,9 @@ public record AiProperties(
    * @param events worker lifecycle events queue name
    */
   public record Queues(
-      @DefaultValue("orci-restoration-requests") @NotBlank String restoration,
-      @DefaultValue("orci-recognition-requests") @NotBlank String recognition,
-      @DefaultValue("orci-job-events") @NotBlank String events) {
+      @DefaultValue("orchi-restoration-requests") @NotBlank String restoration,
+      @DefaultValue("orchi-recognition-requests") @NotBlank String recognition,
+      @DefaultValue("orchi-job-events") @NotBlank String events) {
 
     /** Returns an immutable map from {@link QueueRole} to configured queue name. */
     public Map<QueueRole, String> asRoleMap() {
