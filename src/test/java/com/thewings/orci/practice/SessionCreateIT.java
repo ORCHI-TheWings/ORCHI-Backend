@@ -129,7 +129,7 @@ class SessionCreateIT extends IntegrationTestBase {
                         PracticeFixtures.sessionBody(Ids.next(), vr, partR, 96.0, validStart))))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_READY"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-ready"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/version-not-ready"));
 
     // 2. DRAFT version VD -> 409 VERSION_NOT_ACTIVE.
     mvc.perform(
@@ -141,7 +141,7 @@ class SessionCreateIT extends IntegrationTestBase {
                         PracticeFixtures.sessionBody(Ids.next(), vd, spd, 96.0, validStart))))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_ACTIVE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-active"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/version-not-active"));
 
     // 3. READY ACTIVE VA with another score's part SPX -> 400 INVALID_REFERENCE.
     mvc.perform(
@@ -153,7 +153,7 @@ class SessionCreateIT extends IntegrationTestBase {
                         PracticeFixtures.sessionBody(Ids.next(), va, spx, 96.0, validStart))))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_REFERENCE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/invalid-reference"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/invalid-reference"));
 
     // 4. startedAt without timezone offset -> 400.
     mvc.perform(
@@ -320,7 +320,7 @@ class SessionCreateIT extends IntegrationTestBase {
                 .content(jsonDifferentBpm))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("SESSION_ID_CONFLICT"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/session-id-conflict"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/session-id-conflict"));
 
     // 4. End the session, then replay B -> 200 OK returning the ended session body.
     JsonNode endedResult =

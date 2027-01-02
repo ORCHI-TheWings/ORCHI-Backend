@@ -87,7 +87,7 @@ class VersionCreateIT extends IntegrationTestBase {
                 .content("{}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("DRAFT_ALREADY_OPEN"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/draft-already-open"))
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/draft-already-open"))
         .andExpect(jsonPath("$.draftCreatedBy").value(leader.userId().toString()))
         .andExpect(jsonPath("$.draftCreatedAt").value(firstBody.get("createdAt").asString()));
     assertThat(scoreVersions.findByScoreId(s1, PageRequest.of(0, 10)).getTotalElements())
@@ -116,7 +116,7 @@ class VersionCreateIT extends IntegrationTestBase {
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value("VERSION_ALREADY_EXISTS"))
           .andExpect(jsonPath("$.title").value("이미 버전이 있는 악보입니다"))
-          .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-already-exists"));
+          .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/version-already-exists"));
     }
     mvc.perform(
             post("/api/v1/score-versions/" + v1 + "/publish").with(bearer(conductor.accessToken())))

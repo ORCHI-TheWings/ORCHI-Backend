@@ -130,7 +130,7 @@ class PublishIT extends IntegrationTestBase {
     performSave(leader, v1)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("STALE_BASE_VERSION"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/stale-base-version"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/stale-base-version"));
 
     assertThat(scoreVersions.findById(v2).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.ACTIVE);
@@ -161,7 +161,7 @@ class PublishIT extends IntegrationTestBase {
     performSave(fixture.leader(), fixture.v2())
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_READY"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-ready"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/version-not-ready"));
 
     // Versions, annotations and jobs remain unchanged.
     assertThat(scoreVersions.findByScoreIdIn(List.of(fixture.scoreId()))).hasSize(2);

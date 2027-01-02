@@ -162,7 +162,7 @@ class PublishDiscardIT extends IntegrationTestBase {
                 .content("{\"baseVersionStatus\":\"DRAFT\"}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("STALE_BASE_VERSION"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/stale-base-version"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/stale-base-version"));
     assertThat(scoreVersions.findById(vo).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.DRAFT);
     assertThat(scoreVersions.findById(v4b).orElseThrow().getVersionStatus())

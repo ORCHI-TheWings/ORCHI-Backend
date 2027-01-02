@@ -152,7 +152,7 @@ class RunCreateIT extends IntegrationTestBase {
                             List.of(fb1)))))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("TIMESTAMP_ORDER"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/timestamp-order"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/timestamp-order"));
 
     // 2. run.endedAt == run.startedAt -> 400 TIMESTAMP_ORDER.
     Instant t1 = sessionStart.plusSeconds(60);
@@ -177,7 +177,7 @@ class RunCreateIT extends IntegrationTestBase {
                             1, t1.toString(), NOW.plusSeconds(600).toString(), List.of(fb1)))))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("TIMESTAMP_IN_FUTURE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/timestamp-in-future"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/timestamp-in-future"));
 
     // 4. feedback measureId = MB (from another version) -> 400 INVALID_REFERENCE.
     Map<String, Object> crossVersionFb =
@@ -267,7 +267,7 @@ class RunCreateIT extends IntegrationTestBase {
                 .content(objectMapper.writeValueAsString(conflictingR1)))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("RUN_CONFLICT"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/run-conflict"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/run-conflict"));
 
     // 8. End the session, then POST runNumber: 2 -> 409 SESSION_CLOSED.
     practice.endSession(member, sessionId, sessionStart.plusSeconds(600));
@@ -284,7 +284,7 @@ class RunCreateIT extends IntegrationTestBase {
                             List.of(fb1)))))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("SESSION_CLOSED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/session-closed"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/session-closed"));
 
     // Replaying already-stored R1 even after session close still returns 200 (idempotency first).
     mvc.perform(
@@ -388,7 +388,7 @@ class RunCreateIT extends IntegrationTestBase {
                             List.of(otherPartFeedback)))))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_REFERENCE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/invalid-reference"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/invalid-reference"));
 
     assertThat(runs.findBySessionIdOrderByRunNumberAscIdAsc(sessionId)).isEmpty();
   }

@@ -404,14 +404,14 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
                 .content("{\"contentPayload\":{\"text\":\"수정시도\"}}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("NOT_ACTIVE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-active"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/not-active"));
     assertThat(getAnnotation(leader, plId)).isEqualTo(pl);
 
     // 2. L DELETE PL on SUPERSEDED V1 -> 409 NOT_ACTIVE; PL unchanged.
     mvc.perform(delete("/api/v1/annotations/" + plId).with(bearer(leader.accessToken())))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("NOT_ACTIVE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-active"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/not-active"));
     assertThat(getAnnotation(leader, plId)).isEqualTo(pl);
 
     // 3. L POST PRIVATE on SUPERSEDED V1 -> 409 NOT_ACTIVE; V1 annotations unchanged.
@@ -424,7 +424,7 @@ class AnnotationCarryOverIT extends IntegrationTestBase {
                 .content(newPrivateBody))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("NOT_ACTIVE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-active"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/not-active"));
     assertThat(snapshotDbAnnotations(v1)).containsExactlyElementsOf(v1Before);
 
     // Score SB: active W1 (measure stableKey m1).

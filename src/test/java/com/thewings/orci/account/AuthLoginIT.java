@@ -75,7 +75,7 @@ class AuthLoginIT extends IntegrationTestBase {
 
     assertThat(withoutInstance(wrongPassword)).isEqualTo(withoutInstance(unknownEmail));
     assertThat(wrongPassword.get("type").asString())
-        .isEqualTo("https://orci.app/problems/invalid-credentials");
+        .isEqualTo("https://orchi.fun/problems/invalid-credentials");
   }
 
   private ResultActions login(String email, String password) throws Exception {

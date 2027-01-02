@@ -99,7 +99,7 @@ class VersionAccessIT extends IntegrationTestBase {
                 .content("{\"membershipId\":\"" + memberMembership + "\"}"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("LEADER_HAS_OPEN_DRAFT"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/leader-has-open-draft"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/leader-has-open-draft"));
     // Verify roles unchanged.
     mvc.perform(
             get("/api/v1/memberships/" + memberMembership).with(bearer(conductor.accessToken())))
@@ -112,7 +112,7 @@ class VersionAccessIT extends IntegrationTestBase {
                 .with(bearer(soloLeader.accessToken())))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("FOREIGN_DRAFT_OPEN"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/foreign-draft-open"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/foreign-draft-open"));
     // Verify Q and its versions are unchanged.
     mvc.perform(get("/api/v1/part-groups/" + soloGroup).with(bearer(soloLeader.accessToken())))
         .andExpect(status().isOk())

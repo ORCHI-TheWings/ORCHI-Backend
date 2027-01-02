@@ -7,8 +7,8 @@ import org.springframework.http.HttpStatus;
 /**
  * Every domain rejection reason of the API, the values of the {@code code} extension member.
  *
- * <p>The problem type of a code is {@code https://orci.app/problems/<code in kebab case>}, for
- * example {@code https://orci.app/problems/draft-already-open}. {@link #EMAIL_ALREADY_REGISTERED},
+ * <p>The problem type of a code is {@code https://orchi.fun/problems/<code in kebab case>}, for
+ * example {@code https://orchi.fun/problems/draft-already-open}. {@link #EMAIL_ALREADY_REGISTERED},
  * {@link #INVALID_REFRESH_TOKEN}, {@link #UPLOAD_LIMIT_EXCEEDED} and {@link #ALREADY_MEMBER} are
  * not named by the specification; this application chose them.
  */
@@ -93,7 +93,7 @@ public enum ApiErrorCode implements ProblemCode {
   SESSION_CLOSED(HttpStatus.CONFLICT, "세션이 이미 닫혔습니다");
 
   /** Prefix of every problem type URI of a domain code. */
-  public static final String TYPE_PREFIX = "https://orci.app/problems/";
+  public static final String TYPE_PREFIX = "https://orchi.fun/problems/";
 
   private final HttpStatus status;
   private final String title;

@@ -184,7 +184,7 @@ class StaleSessionCleanupIT extends IntegrationTestBase {
         .andExpect(status().isConflict())
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.code").value("SESSION_CLOSED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/session-closed"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/session-closed"));
 
     // Second cleanup pass is idempotent.
     assertThat(staleSessionCleanupJob.runOnce()).isZero();

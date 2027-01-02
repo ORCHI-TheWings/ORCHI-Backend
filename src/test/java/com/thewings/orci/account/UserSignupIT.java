@@ -62,7 +62,7 @@ class UserSignupIT extends IntegrationTestBase {
         .andExpect(header().doesNotExist("Location"))
         .andExpect(jsonPath("$.status").value(409))
         .andExpect(jsonPath("$.code").value("EMAIL_ALREADY_REGISTERED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/email-already-registered"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/email-already-registered"));
 
     assertThat(
             jdbc.queryForObject("SELECT count(*) FROM users WHERE email = ?", Integer.class, email))
