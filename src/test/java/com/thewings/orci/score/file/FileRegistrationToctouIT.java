@@ -100,7 +100,7 @@ class FileRegistrationToctouIT extends IntegrationTestBase {
                         + "\",\"fileType\":\"IMAGE\",\"fileOrder\":0}]"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_MISMATCH"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-mismatch"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-mismatch"));
 
     String finalKey = "scores/" + scoreId + "/versions/" + versionId + "/files/0.png";
     assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId)).isEmpty();
@@ -137,7 +137,7 @@ class FileRegistrationToctouIT extends IntegrationTestBase {
                         + "\",\"fileType\":\"IMAGE\",\"fileOrder\":0}]"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_MISMATCH"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-mismatch"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-mismatch"));
 
     String finalKey = "scores/" + scoreId + "/versions/" + versionId + "/files/0.png";
     assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId)).isEmpty();

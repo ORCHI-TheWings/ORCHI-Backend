@@ -62,7 +62,7 @@ class UploadUrlIT extends IntegrationTestBase {
                 + "\"byteSize\":1000,\"fileOrder\":0}]")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_LIMIT_EXCEEDED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-limit-exceeded"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-limit-exceeded"));
 
     // 2. Two PNGs rejected by default max-files (1).
     requestUploadUrls(
@@ -74,7 +74,7 @@ class UploadUrlIT extends IntegrationTestBase {
                 + "\"byteSize\":1000,\"fileOrder\":1}]")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_LIMIT_EXCEEDED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-limit-exceeded"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-limit-exceeded"));
 
     // 3. Single PNG over 15MB (16777216 bytes) rejected by default max-bytes.
     requestUploadUrls(
@@ -84,7 +84,7 @@ class UploadUrlIT extends IntegrationTestBase {
                 + "\"byteSize\":16777216,\"fileOrder\":0}]")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_LIMIT_EXCEEDED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-limit-exceeded"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-limit-exceeded"));
 
     // 4. Valid single PNG within limits -> 200 with uploadUrl, objectKey, expiresAt.
     String validBody =

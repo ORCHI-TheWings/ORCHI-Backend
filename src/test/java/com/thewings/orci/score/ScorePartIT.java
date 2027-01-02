@@ -73,7 +73,7 @@ class ScorePartIT extends IntegrationTestBase {
     create(l, s, "{\"partName\":\"1st\",\"instrumentId\":\"" + z + "\"}")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_REFERENCE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/invalid-reference"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/invalid-reference"));
 
     // 2. A seeded instrument.
     ResultActions first =
@@ -147,7 +147,7 @@ class ScorePartIT extends IntegrationTestBase {
       create(l, s, "{\"partName\":\"" + name + "\"}")
           .andExpect(status().isConflict())
           .andExpect(jsonPath("$.code").value("PART_NAME_DUPLICATED"))
-          .andExpect(jsonPath("$.type").value("https://orci.app/problems/part-name-duplicated"));
+          .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/part-name-duplicated"));
     }
     list(l, s).andExpect(jsonPath("$.length()").value(1));
 

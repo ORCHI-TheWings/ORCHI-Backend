@@ -133,7 +133,7 @@ class AnnotationWriteIT extends IntegrationTestBase {
                 .content(privateBody))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("NOT_ACTIVE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/not-active"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/not-active"));
     assertThat(annotations.findByVersionIdOrderByIdAsc(vd)).isEmpty();
   }
 
@@ -289,7 +289,7 @@ class AnnotationWriteIT extends IntegrationTestBase {
                 .content(memoBody("PRIVATE", mb)))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_REFERENCE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/invalid-reference"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/invalid-reference"));
     assertThat(annotations.findByVersionIdOrderByIdAsc(va)).isEmpty();
 
     // 2. M creates PRIVATE annotation on VA referencing MA -> 201.
@@ -319,7 +319,7 @@ class AnnotationWriteIT extends IntegrationTestBase {
                 .content("{\"measureId\":\"" + mb + "\"}"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_REFERENCE"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/invalid-reference"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/invalid-reference"));
 
     String afterPatchBody =
         mvc.perform(get("/api/v1/annotations/" + annotationId).with(bearer(member.accessToken())))

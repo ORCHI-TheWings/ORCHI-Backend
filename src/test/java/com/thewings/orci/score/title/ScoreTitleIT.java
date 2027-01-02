@@ -170,7 +170,7 @@ class ScoreTitleIT extends IntegrationTestBase {
           .andExpect(status().isServiceUnavailable())
           .andExpect(jsonPath("$.code").value("TITLE_RECOGNITION_UNAVAILABLE"))
           .andExpect(
-              jsonPath("$.type").value("https://orci.app/problems/title-recognition-unavailable"));
+              jsonPath("$.type").value("https://orchi.fun/problems/title-recognition-unavailable"));
     }
   }
 

@@ -321,7 +321,7 @@ class DiscardCancelsJobsIT extends IntegrationTestBase {
                 .content(objectMapper.writeValueAsString(ScoreVersionTestHelper.sharedMemoEdit())))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("VERSION_NOT_READY"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/version-not-ready"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/version-not-ready"));
 
     assertThat(scoreVersions.findById(v1).orElseThrow().getVersionStatus())
         .isEqualTo(VersionStatus.ACTIVE);

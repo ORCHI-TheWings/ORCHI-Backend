@@ -114,7 +114,7 @@ class FileRegistrationIT extends IntegrationTestBase {
     register(leader, versionId, wrongVersionKey)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UNKNOWN_UPLOAD"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/unknown-upload"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/unknown-upload"));
     assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId)).isEmpty();
     assertThat(jobService.list(versionId, PageRequest.of(0, 10)).getContent()).isEmpty();
 
@@ -122,14 +122,14 @@ class FileRegistrationIT extends IntegrationTestBase {
     register(leader, versionId, objectKey)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_MISMATCH"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-mismatch"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-mismatch"));
 
     // 3. Object uploaded with wrong size (900 != 1000) -> 400 UPLOAD_MISMATCH.
     storage.put(objectKey, pngBytes(900), "image/png");
     register(leader, versionId, objectKey)
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("UPLOAD_MISMATCH"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/upload-mismatch"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/upload-mismatch"));
     assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId)).isEmpty();
     assertThat(jobService.list(versionId, PageRequest.of(0, 10)).getContent()).isEmpty();
 
@@ -173,7 +173,7 @@ class FileRegistrationIT extends IntegrationTestBase {
     register(leader, versionId, objectKey)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("FILES_ALREADY_REGISTERED"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/files-already-registered"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/files-already-registered"));
     assertThat(jobService.list(versionId, PageRequest.of(0, 10)).getContent()).hasSize(1);
     assertThat(scoreFiles.findByVersionIdOrderByFileOrderAsc(versionId)).hasSize(1);
 
@@ -181,7 +181,7 @@ class FileRegistrationIT extends IntegrationTestBase {
     register(leader, derivedDraft, objectKey)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("DERIVED_VERSION"))
-        .andExpect(jsonPath("$.type").value("https://orci.app/problems/derived-version"));
+        .andExpect(jsonPath("$.type").value("https://orchi.fun/problems/derived-version"));
     assertThat(jobService.list(derivedDraft, PageRequest.of(0, 10)).getContent()).isEmpty();
 
     // 7. GET version shows readiness RECOGNIZING; GET score-files & GET score-file return working

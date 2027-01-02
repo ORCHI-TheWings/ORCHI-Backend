@@ -80,7 +80,7 @@ Docker 소켓이 `/var/run/docker.sock`에 없으면(OrbStack 등) Testcontainer
 
 - 토큰 쌍은 `{accessToken, accessTokenExpiresAt, refreshToken}`입니다. 보호된 요청은 `Authorization: Bearer <accessToken>`을 보냅니다. 토큰이 없거나 틀리거나 만료되면 `401`, 탈퇴한 계정의 토큰이면 `401` + `code: ACCOUNT_WITHDRAWN`입니다.
 - 대상이 열람 범위 밖이거나 없으면 `404`, 열람할 수 있지만 권한이 없으면 `403`입니다(항상 `404`가 `403`보다 우선). 권한이 `SELF`인 `/users/{userId}/...` 연산에서 `{userId}`가 존재하지만 요청자가 아니면 `403`, 존재하지 않으면 `404`입니다.
-- 오류 본문은 `application/problem+json`입니다. 도메인 거부는 `type: https://orci.app/problems/<code를 kebab-case로>`와 확장 필드 `code`를 갖고, 검증 실패(`400`)는 `errors: [{field, message}]`를 갖습니다. 전체 `code` 목록은 `common/error/ApiErrorCode`에 있습니다.
+- 오류 본문은 `application/problem+json`입니다. 도메인 거부는 `type: https://orchi.fun/problems/<code를 kebab-case로>`와 확장 필드 `code`를 갖고, 검증 실패(`400`)는 `errors: [{field, message}]`를 갖습니다. 전체 `code` 목록은 `common/error/ApiErrorCode`에 있습니다.
 - 요청 본문의 시각은 offset이 있는 ISO 8601(`2026-11-05T18:00:00+09:00`)이어야 하고, 없으면 `400`입니다. 응답 시각은 UTC(`...Z`)입니다.
 - 페이지 목록의 쿼리는 `page`(0부터, 기본 0, 최대 21474836)와 `size`(1~100, 기본 20)입니다. 범위를 벗어나거나 숫자가 아니면 `400`이고 `errors`에 그 파라미터가 들어갑니다. `size` 상한은 명세에 없어 이 프로젝트가 정했습니다.
 - 예전 경로 `/api/auth/signup`, `/api/auth/login`, `/api/me`는 없습니다.
